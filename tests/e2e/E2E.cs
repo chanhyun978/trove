@@ -334,12 +334,6 @@ static class E2E
         Press(Keys.Escape);
     }
 
-    static bool Has(string id)
-    {
-        AutomationElement e = Window().FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
-        return e != null && !e.Current.IsOffscreen;
-    }
-
     static void LargePicture()
     {
         using (var image = new Bitmap(1600, 900))
@@ -357,25 +351,90 @@ static class E2E
             return picture.Width > window.Width * 0.42 && Math.Abs(picture.Width / picture.Height - 16.0 / 9) < 0.03;
         });
         Shot("large-picture");
-        double before = ById("PreviewPicture").Current.BoundingRectangle.Width;
         Ctrl(Keys.P);
-        Check("Ctrl+P가 이미지를 창 전체로 보여준다", () => ById("FullPicture").Current.BoundingRectangle.Width > before * 1.8);
-        Shot("full-picture");
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        double fit = Math.Min(2, 0.8 * Math.Min(area.Width / 1600.0, area.Height / 900.0));
+        Check("Ctrl+P가 이미지를 크게 띄운다", () => Near(Picture().Width, 1600 * fit) && Near(Picture().Height, 900 * fit));
+        Check("화면 가운데에 뜬다", () => Near(Picture().X + Picture().Width / 2, area.X + area.Width / 2.0) && Near(Picture().Y + Picture().Height / 2, area.Y + area.Height / 2.0));
+        Check("키보드는 Trove 창이 계속 받는다", () => ForegroundPid() == app.Id && Query().Current.HasKeyboardFocus);
+        Thread.Sleep(300);
+        System.Windows.Rect first = Picture();
+        Check("이미지가 테두리 없이 끝까지 그려진다", () => IsBlue(first.X + 3, first.Y + 3) && IsBlue(first.Right - 4, first.Bottom - 4));
+        Check("이미지 밖은 뒤의 창이 클릭을 받는다", () => PidAt(area.X + 5, area.Y + 5) != app.Id && PidAt((int)first.X + 20, (int)first.Y + 20) == app.Id);
+
+        var at = new Point((int)(first.X + first.Width / 4), (int)(first.Y + first.Height / 3));
+        SetCursorPos(at.X, at.Y);
+        Thread.Sleep(150);
+        Stopwatch clock = Stopwatch.StartNew();
+        for (int i = 0; i < 3; i++) Scroll(-120);
+        Check("휠을 내리면 이미지가 작아진다", () => Near(Picture().Width, 1600 * fit / Math.Pow(1.2, 3)));
+        Console.WriteLine("  세 칸 줄이는 데 " + clock.ElapsedMilliseconds + "ms (입력 간격 150ms 포함)");
+        System.Windows.Rect less = Picture();
+        Check("커서 아래의 점이 제자리에 있다", () => Near((at.X - less.X) / less.Width * 100, 25) && Near((at.Y - less.Y) / less.Height * 100, 33.3));
+        Check("휠은 뒤의 목록을 움직이지 않는다", () => Selected() == "이미지 1600×900");
+        Drag(at, new Point(at.X + 120, at.Y - 60));
+        Check("끌면 이미지가 따라 움직이고 닫히지 않는다", () => Viewer() != null && Math.Abs(Picture().X - (less.X + 120)) < 12 && Math.Abs(Picture().Y - (less.Y - 60)) < 12);
+        for (int i = 0; i < 6; i++) Scroll(120);
+        Check("휠을 올리면 이미지가 커진다", () => Near(Picture().Width, 1600 * fit * Math.Pow(1.2, 3)));
+
         Press(Keys.Escape);
-        Check("Esc는 크게 보기만 닫는다", () => IsOpen() && !Has("FullPicture"));
+        Check("Esc는 크게 보기만 닫는다", () => IsOpen() && Viewer() == null);
         Ctrl(Keys.P);
-        Until(() => Has("FullPicture"), 2000);
+        Until(() => Picture().Width > 1000, 3000);
+        Click(new Point(area.X + area.Width / 2, area.Y + area.Height / 2));
+        Check("이미지를 클릭하면 목록으로 돌아온다", () => IsOpen() && Viewer() == null);
+        Ctrl(Keys.P);
+        Until(() => Picture().Width > 1000, 3000);
         Press(Keys.Down);
-        Check("글 항목으로 옮기면 크게 보기가 닫힌다", () => !Has("FullPicture") && Selected() != "이미지 1600×900");
+        Check("글 항목으로 옮기면 크게 보기가 닫힌다", () => Viewer() == null && Selected() != "이미지 1600×900");
         Ctrl(Keys.P);
-        Check("글 항목에서는 Ctrl+P가 아무 일도 하지 않는다", () => IsOpen() && !Has("FullPicture"));
+        Check("글 항목에서는 Ctrl+P가 아무 일도 하지 않는다", () => IsOpen() && Viewer() == null);
         Press(Keys.Up);
+        Until(() => Selected() == "이미지 1600×900", 2000);
         System.Windows.Rect small = ById("PreviewPicture").Current.BoundingRectangle;
         Click(new Point((int)(small.X + small.Width / 2), (int)(small.Y + small.Height / 2)));
-        Check("미리보기 이미지를 클릭해도 크게 보인다", () => Has("FullPicture"));
-        TypeText("a");
-        Check("검색어를 치면 목록으로 돌아온다", () => !Has("FullPicture") && QueryText() == "a");
-        Press(Keys.Escape);
+        Check("미리보기 이미지를 클릭해도 크게 보인다", () => Picture().Width > 1000);
+        SetTargetText("");
+        Press(Keys.Enter);
+        Check("크게 보는 중에 Enter를 누르면 붙여넣고 모두 닫힌다", () => !IsOpen() && Viewer() == null && GetForegroundWindow() == target.WindowHandle);
+    }
+
+    static AutomationElement Viewer()
+    {
+        var match = new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, app.Id), new PropertyCondition(AutomationElement.NameProperty, "Trove 이미지"));
+        AutomationElement w = Window();
+        AutomationElement v = AutomationElement.RootElement.FindFirst(TreeScope.Children, match) ?? (w == null ? null : w.FindFirst(TreeScope.Children, match));
+        return v == null || v.Current.IsOffscreen ? null : v;
+    }
+
+    static AutomationElement InViewer(string id)
+    {
+        AutomationElement v = Viewer();
+        if (v == null) throw new ElementNotAvailableException("뷰어가 없다");
+        AutomationElement e = v.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+        if (e == null) throw new ElementNotAvailableException(id + "가 없다");
+        return e;
+    }
+
+    static System.Windows.Rect Picture() { return InViewer("FullPicture").Current.BoundingRectangle; }
+
+    static bool Near(double a, double b) { return Math.Abs(a - b) < 4; }
+
+    static bool IsBlue(double x, double y)
+    {
+        using (var pixel = new Bitmap(1, 1))
+        {
+            using (Graphics g = Graphics.FromImage(pixel)) g.CopyFromScreen((int)x, (int)y, 0, 0, pixel.Size);
+            Color c = pixel.GetPixel(0, 0), want = Color.SteelBlue;
+            return Math.Abs(c.R - want.R) + Math.Abs(c.G - want.G) + Math.Abs(c.B - want.B) < 12;
+        }
+    }
+
+    static int PidAt(int x, int y)
+    {
+        int pid;
+        GetWindowThreadProcessId(WindowFromPoint(new Point(x, y)), out pid);
+        return pid;
     }
 
     static void Memory()
@@ -849,6 +908,7 @@ static class E2E
     [DllImport("user32")] static extern uint MapVirtualKey(uint code, uint type);
     [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
     [DllImport("user32")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
     [DllImport("user32")] static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);

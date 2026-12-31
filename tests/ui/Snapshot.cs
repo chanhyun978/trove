@@ -45,7 +45,6 @@ namespace Trove
                 string suffix = dark ? "-dark.png" : ".png";
                 Render(Path.Combine(output, "clipboard" + suffix), dark, ModeId.Clipboard, "", Clips(), 0);
                 Render(Path.Combine(output, "clipboard-image" + suffix), dark, ModeId.Clipboard, "", Clips(), 2);
-                Render(Path.Combine(output, "viewer" + suffix), dark, ModeId.Clipboard, "", Clips(), 2, true);
                 Render(Path.Combine(output, "files" + suffix), dark, ModeId.Files, "보고서", Files(), 1);
                 Render(Path.Combine(output, "folders" + suffix), dark, ModeId.Folders, "", Folders(), 0);
             }
@@ -76,7 +75,6 @@ namespace Trove
                 Meta = "10분 전",
                 LoadPreview = () => new Preview { Info = "이미지 1600×900" },
                 LoadLargePicture = () => picture,
-                LoadFullPicture = () => picture,
             });
             return new ResultPage { Rows = rows, Status = "기록 128개" };
         }
@@ -115,7 +113,7 @@ namespace Trove
             return new ResultPage { Rows = rows, Status = "항목 5개", Location = @"C:\Users\me\code\trove" };
         }
 
-        static void Render(string path, bool dark, ModeId mode, string query, ResultPage page, int selected, bool full = false)
+        static void Render(string path, bool dark, ModeId mode, string query, ResultPage page, int selected)
         {
             var modes = new IMode[]
             {
@@ -130,7 +128,6 @@ namespace Trove
             Pump();
             Call(popup, "SetQuery", query);
             Call(popup, "Show", page, selected);
-            if (full) Call(popup, "ToggleViewer");
 
             // 창을 띄우지 않으려고 내용만 떼어 같은 자원과 글꼴 아래에서 그린다.
             var content = (UIElement)window.Content;

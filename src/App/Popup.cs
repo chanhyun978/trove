@@ -55,7 +55,8 @@ namespace Trove
         readonly TextBox query;
         readonly ListBox results;
         readonly TextBlock placeholder, location, status, hints, empty, previewText, previewInfo;
-        readonly FrameworkElement preview, viewer;
+        readonly FrameworkElement preview;
+        readonly ImageViewer viewer;
         readonly Image previewPicture;
         readonly ModeTab[] tabs;
         readonly Func<string, Task<bool>> copy;
@@ -106,8 +107,8 @@ namespace Trove
             previewText = (TextBlock)window.FindName("PreviewText");
             previewInfo = (TextBlock)window.FindName("PreviewInfo");
             previewPicture = (Image)window.FindName("PreviewPicture");
-            viewer = (FrameworkElement)window.FindName("Viewer");
-            viewer.MouseLeftButtonUp += (s, e) => CloseViewer();
+            viewer = new ImageViewer(window, failed);
+            viewer.Dismissed += viewer.Hide;
             previewPicture.MouseLeftButtonUp += (s, e) => ToggleViewer();
             results.SelectionChanged += (s, e) => ShowPreview(SelectedRow);
 
@@ -123,7 +124,7 @@ namespace Trove
             query.TextChanged += (s, e) =>
             {
                 placeholder.Visibility = query.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
-                CloseViewer();
+                viewer.Hide();
                 if (!settingQuery && isOpen) searching = Refresh(null);
             };
             var field = (FrameworkElement)window.FindName("Field");
@@ -186,6 +187,7 @@ namespace Trove
             session++;
             searchCancel.Cancel();
             if (restoreForeground && Foreground.Current == handle) Foreground.Restore(previousForeground);
+            viewer.Hide();
             window.Hide();
             results.ItemsSource = null;
             if (Closed != null) Closed();
@@ -267,28 +269,16 @@ namespace Trove
             previewInfo.Text = content == null ? "" : content.Info;
             previewPicture.DataContext = content == null ? null : row;
             // 크게 보는 중에 다른 이미지로 옮기면 그 이미지를 이어서 보여준다.
-            if (viewer.Visibility != Visibility.Visible) return;
-            if (row != null && row.LoadFullPicture != null) viewer.DataContext = row;
-            else CloseViewer();
+            if (!viewer.IsOpen) return;
+            if (row != null && row.LoadFullPicture != null) viewer.Show(row);
+            else viewer.Hide();
         }
 
-        /// <summary>고른 이미지를 창 전체로 보여주거나 되돌린다. 검색창은 뒤에서 계속 키를 받는다.</summary>
+        /// <summary>고른 이미지를 크게 띄우거나 되돌린다. 키는 검색창이 계속 받는다.</summary>
         void ToggleViewer()
         {
-            if (viewer.Visibility == Visibility.Visible)
-            {
-                CloseViewer();
-                return;
-            }
-            if (SelectedRow == null || SelectedRow.LoadFullPicture == null) return;
-            viewer.DataContext = SelectedRow;
-            viewer.Visibility = Visibility.Visible;
-        }
-
-        void CloseViewer()
-        {
-            viewer.Visibility = Visibility.Collapsed;
-            viewer.DataContext = null;
+            if (viewer.IsOpen) viewer.Hide();
+            else if (SelectedRow != null && SelectedRow.LoadFullPicture != null) viewer.Show(SelectedRow);
         }
 
         void SetStatus(string text, bool warning)
@@ -475,7 +465,7 @@ namespace Trove
             bool noQuery = query.Text.Length == 0;
             switch (key)
             {
-                case Key.Escape: return () => { if (viewer.Visibility == Visibility.Visible) CloseViewer(); else Close(true); };
+                case Key.Escape: return () => { if (viewer.IsOpen) viewer.Hide(); else Close(true); };
                 case Key.Tab:
                     if (plain) return () => CycleMode(1);
                     if (shift) return () => CycleMode(-1);
@@ -529,6 +519,12 @@ namespace Trove
         void OnWheel(object sender, MouseWheelEventArgs e)
         {
             e.Handled = true;
+            // "비활성 창 스크롤"을 끈 Windows는 커서가 뷰어 위에 있어도 휠을 이 창에 보낸다.
+            if (viewer.IsOpen)
+            {
+                viewer.Zoom(e);
+                return;
+            }
             // 터치패드와 정밀 휠은 한 칸보다 잘게 보내므로 한 칸이 될 때까지 모은다.
             if (Math.Sign(e.Delta) != Math.Sign(wheelRemainder)) wheelRemainder = 0;
             wheelRemainder += e.Delta;

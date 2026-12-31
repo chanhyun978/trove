@@ -15,7 +15,8 @@ namespace Trove
         const int PictureWidth = 320, PictureHeight = 128;
         // 미리보기 칸(약 400×400)을 200% 배율에서도 채운다.
         const int LargePictureSize = 800;
-        const int FullPictureSize = 1800;
+        // 확대해서 볼 수 있게 원본 크기로 읽되, 지나치게 큰 이미지만 줄인다.
+        const int FullPictureSize = 8000;
         const int MaxCachedPictures = 40;
         const int MaxPreviewLength = 1500;
         const string TextGlyph = "\uE8E4";

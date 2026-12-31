@@ -85,9 +85,8 @@ namespace Trove
 
         /// <summary>미리보기 칸에 맞는 큰 그림. 목록의 썸네일과 따로 읽는다.</summary>
         public Func<ImageSource> LoadLargePicture { get; set; }
-        /// <summary>창 전체로 볼 때 쓰는 그림. null이면 크게 볼 수 없다.</summary>
+        /// <summary>크게 띄울 때 쓰는 원본 그림. null이면 크게 볼 수 없다.</summary>
         public Func<ImageSource> LoadFullPicture { get; set; }
-        public ImageSource FullPicture { get { return LoadFullPicture == null ? null : LoadFullPicture(); } }
         public ImageSource PreviewPicture { get { return LoadLargePicture == null ? null : LoadLargePicture(); } }
 
         public override string ToString() { return Title.Text; }

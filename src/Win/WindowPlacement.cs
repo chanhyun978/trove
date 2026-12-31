@@ -8,7 +8,7 @@ namespace Trove
         const uint NearestMonitor = 2;
         const uint NoSize = 1, NoZOrder = 4, NoActivate = 0x10;
         const int ExtendedStyle = -20;
-        const long ToolWindow = 0x80;
+        const long ToolWindow = 0x80, NeverActivate = 0x08000000;
         const int DarkModeAttribute = 20, CornerAttribute = 33, RoundCorner = 2;
 
         /// <summary>커서가 있는 모니터의 가운데 위쪽에 놓는다. 크기는 96dpi 기준이다.</summary>
@@ -37,6 +37,21 @@ namespace Trove
             DwmSetWindowAttribute(window, CornerAttribute, ref round, sizeof(int));
         }
 
+        /// <summary>Alt+Tab에서 숨기고, 클릭해도 활성화되지 않게 한다.</summary>
+        public static void StyleOverlay(IntPtr window)
+        {
+            SetWindowLongPtr(window, ExtendedStyle, new IntPtr(GetWindowLongPtr(window, ExtendedStyle).ToInt64() | ToolWindow | NeverActivate));
+        }
+
+        /// <summary>other가 있는 모니터의 작업 영역을 덮는다.</summary>
+        public static void CoverWorkAreaOf(IntPtr other, IntPtr window)
+        {
+            var monitor = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+            GetMonitorInfo(MonitorFromWindow(other, NearestMonitor), ref monitor);
+            var area = monitor.Work;
+            SetWindowPos(window, IntPtr.Zero, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, NoZOrder | NoActivate);
+        }
+
         public static void SetDarkFrame(IntPtr window, bool dark)
         {
             int value = dark ? 1 : 0;
@@ -48,6 +63,7 @@ namespace Trove
         [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int Size; public Rect Monitor; public Rect Work; public uint Flags; }
 
         [DllImport("user32")] static extern bool GetCursorPos(out Point point);
+        [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
         [DllImport("user32")] static extern IntPtr MonitorFromPoint(Point point, uint flags);
         [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
         [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr window);

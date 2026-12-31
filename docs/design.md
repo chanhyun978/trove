@@ -57,6 +57,7 @@ interface IMode {
 - 창이 비활성화되면(창 밖 클릭, 다른 창으로 전환) 닫는다. Esc도 닫는다.
 - ↑/↓와 Ctrl+K/Ctrl+J는 한 줄, PageUp/PageDown은 한 페이지 이동한다. Ctrl+H/Ctrl+L은 `Step`이다. ←/→는 검색어가 비어 있을 때 `Step`이고, 아니면 커서를 옮긴다. 마우스 휠은 한 칸에 한 줄씩 선택을 옮기고, 마우스를 움직이면 가리킨 행을 고른다. 하이라이트는 항상 하나다. 마우스 클릭은 Enter와 같다.
 - 결과에서 폴더로 들어가 모드가 바뀌면 떠난 검색어를 기억했다가 그 모드로 돌아올 때 되살린다.
+- `ImageViewer`는 작업 영역을 덮는 투명한 창에 이미지만 그린다. 창 크기를 바꾸지 않아 휠로 조절할 때 깜박이지 않고, 이미지 밖의 클릭은 뒤로 지나간다. 활성화되면 주인 창이 비활성화되어 함께 닫히므로 `WS_EX_NOACTIVATE`를 쓴다. 키는 주인 창이 처리한다. 처음에는 작업 영역의 80%에 맞추되 200%를 넘지 않는다. 숨긴 창도 화면 크기의 버퍼(2880×1800이면 약 20MB)를 쥐므로 닫을 때마다 없앤다.
 - 검색창은 돋보기와 여백까지 클릭과 끌기를 받는다. 복사와 잘라내기는 WPF 대신 재시도가 있는 `ClipboardService`로 하고, 클립보드에 올린 뒤에만 글을 지운다.
 - `Row.LoadPreview`가 있는 행을 고르면 오른쪽에 미리보기를 보여준다. 지금은 클립보드만 쓴다. 이미지는 목록의 썸네일과 따로 최대 800px로 읽고, 고른 동안만 들고 있는다.
 - 검색은 UI 스레드 밖에서 돌고, 늦게 도착한 이전 검색 결과는 버린다. 이동과 실행 키는 누른 순서대로, 진행 중인 검색이 끝난 뒤 처리하므로 빨리 치고 Enter를 눌러도 이전 결과를 열지 않는다. 맞은 글자는 강조한다.
@@ -65,7 +66,7 @@ interface IMode {
 
 - 텍스트(HTML, RTF 서식 포함), 이미지(PNG), 파일 목록을 최근 사용 순으로 보여준다.
 - 같은 내용을 다시 복사하면 새 항목을 만들지 않고 기존 항목이 맨 위로 온다. 목록에서 고른 경우도 같은 `Record` 경로를 탄다.
-- Enter는 클립보드에 올리고 이전 창에 붙여넣는다. Ctrl+Y는 클립보드에 올리기만 한다. Ctrl+P는 이미지를 창 전체로 보여준다. Shift+Delete는 항목을 지운다.
+- Enter는 클립보드에 올리고 이전 창에 붙여넣는다. Ctrl+Y는 클립보드에 올리기만 한다. Ctrl+P는 이미지를 크게 띄운다. Shift+Delete는 항목을 지운다.
 - `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`가 있거나 `CanIncludeInClipboardHistory`가 0이면 저장하지 않는다. 비밀번호 관리자가 쓰는 표시다.
 - 최대 5,000개를 보관하고, 이미지는 최근 200개만 남긴다.
 - 검색은 fzf 확장 문법을 따른다. 공백은 AND, `'단어`는 정확히 포함, `^`는 시작, `$`는 끝, `!`는 제외. 대문자가 있으면 대소문자를 가린다.
@@ -106,4 +107,4 @@ interface IMode {
 
 ## UI 자동화 이름
 
-창 제목 `Trove`. AutomationId: 검색창 `Query`, 목록 `Results`, 상태 줄 `Status`, 현재 경로 `Location`, 미리보기 `PreviewText`·`PreviewInfo`·`PreviewPicture`, 크게 보기 `FullPicture`, 탭 `Tab.Clipboard`, `Tab.Files`, `Tab.Folders`(선택 여부는 SelectionItem 패턴). 목록 항목의 Name은 행 제목이다.
+창 제목 `Trove`. AutomationId: 검색창 `Query`, 목록 `Results`, 상태 줄 `Status`, 현재 경로 `Location`, 미리보기 `PreviewText`·`PreviewInfo`·`PreviewPicture`, 크게 보기 창 제목 `Trove 이미지`와 그 안의 `FullPicture`, 탭 `Tab.Clipboard`, `Tab.Files`, `Tab.Folders`(선택 여부는 SelectionItem 패턴). 목록 항목의 Name은 행 제목이다.

@@ -118,7 +118,6 @@
     </Style>
   </Window.Resources>
 
-  <Grid>
   <DockPanel>
     <StackPanel DockPanel.Dock="Top" Margin="18,14,18,8">
       <ItemsControl x:Name="Tabs" Focusable="False">
@@ -197,17 +196,4 @@
       </Border>
     </Grid>
   </DockPanel>
-
-  <!-- 이미지를 창 전체로 본다. 검색창의 포커스를 지키려고 가리지 않고 위에 덮는다. -->
-  <Border x:Name="Viewer" Background="{DynamicResource Surface}" Padding="14,14,14,10" Visibility="Collapsed" Cursor="Arrow">
-    <DockPanel>
-      <DockPanel DockPanel.Dock="Bottom" Margin="4,10,4,0">
-        <TextBlock DockPanel.Dock="Right" t:TextRuns.KeyHints="Esc 돌아가기 · Enter 붙여넣기 · Ctrl+Y 복사만" FontSize="12" Foreground="{DynamicResource Muted}"/>
-        <TextBlock Text="{Binding Title.Text}" FontSize="12" Foreground="{DynamicResource Muted}"/>
-      </DockPanel>
-      <Image AutomationProperties.AutomationId="FullPicture" Source="{Binding FullPicture, IsAsync=True}" StretchDirection="DownOnly"
-             RenderOptions.BitmapScalingMode="HighQuality"/>
-    </DockPanel>
-  </Border>
-  </Grid>
 </Window>
