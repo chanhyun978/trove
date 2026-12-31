@@ -58,6 +58,7 @@ namespace Trove
         readonly FrameworkElement preview;
         readonly Image previewPicture;
         readonly ModeTab[] tabs;
+        readonly Func<string, Task<bool>> copy;
         readonly Action<Exception> failed;
         readonly double width, height;
 
@@ -74,6 +75,7 @@ namespace Trove
         bool settingQuery;
         bool enterHeld;
         int wheelRemainder;
+        int dragAnchor;
         Point? mouseAt;
         // 결과에서 폴더로 들어가며 떠난 탭과 검색어. 그 탭으로 돌아오면 되살린다.
         ModeTab leftTab;
@@ -84,8 +86,10 @@ namespace Trove
         public event Action PasteFailed;
         public event Action Closed;
 
-        public Popup(IList<IMode> modes, IList<string> shortcuts, Action<Exception> failed)
+        /// <param name="copy">글을 클립보드에 올린다. 못 올리면 false.</param>
+        public Popup(IList<IMode> modes, IList<string> shortcuts, Func<string, Task<bool>> copy, Action<Exception> failed)
         {
+            this.copy = copy;
             this.failed = failed;
             using (var xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("Popup.xaml"))
                 window = (Window)XamlReader.Load(xaml);
@@ -118,6 +122,11 @@ namespace Trove
                 placeholder.Visibility = query.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
                 if (!settingQuery && isOpen) searching = Refresh(null);
             };
+            var field = (FrameworkElement)window.FindName("Field");
+            field.PreviewMouseLeftButtonDown += OnFieldPressed;
+            field.MouseMove += OnFieldDragged;
+            field.MouseLeftButtonUp += (s, e) => field.ReleaseMouseCapture();
+            CommandManager.AddPreviewExecutedHandler(query, OnQueryCommand);
             window.PreviewKeyDown += OnKeyDown;
             window.PreviewKeyUp += (s, e) => { if (e.Key == Key.Return || e.ImeProcessedKey == Key.Return) enterHeld = false; };
             window.PreviewMouseWheel += OnWheel;
@@ -259,6 +268,58 @@ namespace Trove
         {
             status.Text = text;
             status.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Warning" : "Muted");
+        }
+
+        /// <summary>
+        /// WPF의 잘라내기는 Ditto 같은 다른 프로그램이 클립보드를 잠깐 열어 두면 글을 지우지 않고 조용히 그만둔다.
+        /// 재시도하는 우리 경로로 대신한다.
+        /// </summary>
+        async void OnQueryCommand(object sender, ExecutedRoutedEventArgs e)
+        {
+            bool cut = e.Command == ApplicationCommands.Cut;
+            if ((!cut && e.Command != ApplicationCommands.Copy) || query.SelectionLength == 0) return;
+            e.Handled = true;
+            string text = query.SelectedText;
+            int startedIn = session;
+            try
+            {
+                bool copied = await copy(text);
+                if (startedIn != session) return;
+                if (!copied) SetStatus("다른 프로그램이 클립보드를 쓰고 있어 복사하지 못했습니다.", true);
+                else if (cut && query.SelectedText == text) query.SelectedText = "";
+            }
+            catch (Exception error)
+            {
+                failed(error);
+            }
+        }
+
+        // TextBox는 글자 영역 안에서 누른 경우만 선택을 시작한다. 돋보기나 가장자리에서 끌기 시작해도 고를 수 있게 한다.
+        void OnFieldPressed(object sender, MouseButtonEventArgs e)
+        {
+            const double Edge = 3;
+            double x = e.GetPosition(query).X;
+            if (x >= Edge && x <= query.ActualWidth - Edge) return;
+            e.Handled = true;
+            query.Focus();
+            dragAnchor = CaretAt(x);
+            query.Select(dragAnchor, 0);
+            ((UIElement)sender).CaptureMouse();
+        }
+
+        void OnFieldDragged(object sender, MouseEventArgs e)
+        {
+            if (!((UIElement)sender).IsMouseCaptured) return;
+            int caret = CaretAt(e.GetPosition(query).X);
+            query.Select(Math.Min(dragAnchor, caret), Math.Abs(caret - dragAnchor));
+        }
+
+        int CaretAt(double x)
+        {
+            int index = query.GetCharacterIndexFromPoint(new Point(x, query.ActualHeight / 2), true);
+            if (index < 0) return 0;
+            double left = query.GetRectFromCharacterIndex(index).X, right = query.GetRectFromCharacterIndex(index, true).X;
+            return x > (left + right) / 2 ? Math.Min(index + 1, query.Text.Length) : index;
         }
 
         void MoveTo(int index)

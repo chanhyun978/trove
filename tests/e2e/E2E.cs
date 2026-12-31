@@ -11,10 +11,10 @@ using System.Windows.Forms;
 
 // 실제 Trove.exe에 키와 마우스를 보내고 UI 자동화로 결과를 읽는다.
 // 사람이 키나 마우스 버튼을 누르면 즉시 멈춘다.
-// 사용법: e2e.exe <Trove.exe> [시작 전 유휴 초] [화면 갈무리 폴더]
+// 사용법: e2e.exe <Trove.exe> [시작 전 유휴 초] [화면 갈무리 폴더] [이 시나리오만]
 static class E2E
 {
-    static string root, shots;
+    static string root, shots, only;
     static Process app;
     static TargetForm target;
     static int passed, failed;
@@ -27,6 +27,7 @@ static class E2E
         int idleSeconds = args.Length > 1 ? int.Parse(args[1]) : 20;
         root = Path.Combine(Path.GetTempPath(), "trove-e2e-" + Guid.NewGuid().ToString("N").Substring(0, 8));
         shots = Path.GetFullPath(args.Length > 2 ? args[2] : Path.Combine(root, "shots"));
+        only = args.Length > 3 ? args[3] : null;
         Directory.CreateDirectory(root);
         Directory.CreateDirectory(shots);
 
@@ -34,6 +35,15 @@ static class E2E
         {
             Directory.Delete(root, true);
             Console.WriteLine("SKIPPED: 사용자가 계속 입력 중이라 시작하지 않았다.");
+            return 3;
+        }
+
+        // 눌린 채 걸린 마우스 버튼이 있으면 클릭이 다른 창에 붙잡혀 결과를 믿을 수 없다.
+        int[] stuck = new[] { 1, 2, 4, 5, 6 }.Where(k => GetAsyncKeyState(k) < 0).ToArray();
+        if (stuck.Length > 0)
+        {
+            Directory.Delete(root, true);
+            Console.WriteLine("SKIPPED: 마우스 버튼이 눌린 채로 있다. 가상 키 " + string.Join(", ", stuck));
             return 3;
         }
 
@@ -49,6 +59,7 @@ static class E2E
             Start(exe);
             Run("클립보드", Clipboards);
             Run("한글 입력기", KoreanIme);
+            Run("검색창 편집", Editing);
             Run("닫기", Dismissal);
             Run("모드 전환", Modes);
             Run("파일", Files);
@@ -309,6 +320,81 @@ static class E2E
         Check("쉬는 동안 전용 메모리가 130MB보다 작다", () => megabytes < 130);
     }
 
+    static string SelectedQuery()
+    {
+        return string.Concat(((TextPattern)Query().GetCurrentPattern(TextPattern.Pattern)).GetSelection().Select(r => r.GetText(-1)));
+    }
+
+    static void Editing()
+    {
+        FocusTarget();
+        Win(Keys.V);
+        Until(IsOpen, 3000);
+        TypeText("hello world");
+        Ctrl(Keys.A);
+        Check("Ctrl+A가 검색어를 모두 고른다", () => SelectedQuery() == "hello world");
+        Shot("select-all");
+        Ctrl(Keys.C);
+        Check("Ctrl+C가 고른 검색어를 복사한다", () => Clipboard.GetText() == "hello world" && QueryText() == "hello world");
+        Ctrl(Keys.X);
+        Check("Ctrl+X가 검색어를 잘라낸다", () => QueryText() == "" && Clipboard.GetText() == "hello world");
+        Ctrl(Keys.V);
+        Check("Ctrl+V가 검색창에 붙여넣는다", () => QueryText() == "hello world");
+        Ctrl(Keys.Z);
+        Check("Ctrl+Z가 되돌린다", () => QueryText() == "");
+        TypeText("hello world");
+        System.Windows.Rect box = Query().Current.BoundingRectangle;
+        int y = (int)(box.Y + box.Height / 2);
+        Drag(new Point((int)box.X + 2, y), new Point((int)box.X + 400, y));
+        Check("마우스로 끌어 검색어를 고른다", () => IsOpen() && SelectedQuery() == "hello world");
+        Click(new Point((int)box.X + 400, y));
+        Drag(new Point((int)box.X - 25, y), new Point((int)box.X + 400, y));
+        Check("돋보기에서 끌기 시작해도 고른다", () => IsOpen() && SelectedQuery() == "hello world");
+        Click(new Point((int)box.X + 400, y));
+        Drag(new Point((int)box.X + 400, (int)box.Y + 4), new Point((int)box.X + 6, (int)box.Y + 4));
+        Check("글자 위쪽 여백에서 거꾸로 끌어도 고른다", () => IsOpen() && SelectedQuery() == "hello world");
+        Click(new Point((int)box.X + 400, y));
+        Check("검색창을 클릭하면 선택이 풀리고 창은 그대로다", () => IsOpen() && SelectedQuery() == "");
+        Click(new Point((int)box.X + 15, y));
+        Thread.Sleep(30);
+        Click(new Point((int)box.X + 15, y));
+        Check("두 번 클릭하면 낱말을 고른다", () => SelectedQuery().Trim() == "hello");
+        Shift(Keys.Home);
+        Ctrl(Keys.A);
+        Press(Keys.Back);
+        Check("모두 고르고 지울 수 있다", () => QueryText() == "");
+
+        Press(Keys.HangulMode);
+        foreach (Keys k in new[] { Keys.G, Keys.K, Keys.S, Keys.R, Keys.M, Keys.F }) Press(k);
+        Check("한글을 조합 중이다", () => QueryText() == "한글");
+        Ctrl(Keys.A);
+        Check("한글 조합 중 Ctrl+A가 모두 고른다", () => SelectedQuery() == "한글");
+        Ctrl(Keys.X);
+        Check("한글 조합 중이던 검색어를 Ctrl+X로 잘라낸다", () => QueryText() == "" && Clipboard.GetText() == "한글");
+        Press(Keys.HangulMode);
+        Press(Keys.Escape);
+        FocusTarget();
+        Check("닫은 뒤 다른 창을 클릭할 수 있다", () => GetForegroundWindow() == target.WindowHandle);
+    }
+
+    static void Drag(Point from, Point to)
+    {
+        if (humanInput) throw new HumanInputException();
+        SetCursorPos(from.X, from.Y);
+        Thread.Sleep(100);
+        MouseButton(2);
+        for (int i = 1; i <= 8; i++) { SetCursorPos(from.X + (to.X - from.X) * i / 8, from.Y + (to.Y - from.Y) * i / 8); Thread.Sleep(25); }
+        MouseButton(4);
+        Thread.Sleep(100);
+    }
+
+    static void MouseButton(uint flag)
+    {
+        var button = new INPUT { type = 0 };
+        button.u.mi.dwFlags = flag;
+        SendInput(1, new[] { button }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
     static bool RowVisible(string name)
     {
         AutomationElement list = ById("Results");
@@ -522,6 +608,7 @@ static class E2E
 
     static void Run(string name, Action scenario)
     {
+        if (only != null && name != only) return;
         Console.WriteLine("[" + name + "]");
         try { scenario(); }
         catch (HumanInputException) { throw; }

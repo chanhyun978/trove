@@ -82,7 +82,7 @@ namespace Trove
                     var folders = new FoldersMode(ranking);
                     var modes = new IMode[] { clips = new ClipboardMode(history, clipboard), new FilesMode(everything, folders), folders };
                     var shortcuts = HotkeyKeys.Select(k => "Win+" + (char)k).ToArray();
-                    var popup = new Popup(modes, shortcuts, log.Write);
+                    var popup = new Popup(modes, shortcuts, clips.Copy, log.Write);
                     popup.Closed += trimmer.Request;
                     popup.Prepare();
                     trimmer.Request();

@@ -128,6 +128,15 @@ namespace Trove
             return picture;
         }
 
+        /// <summary>검색창에서 복사한 글을 클립보드에 올리고, 기록 중이면 기록한다.</summary>
+        public async Task<bool> Copy(string text)
+        {
+            var content = ClipContent.OfText(text, new Dictionary<string, byte[]>());
+            if (!await clipboard.Write(content)) return false;
+            if (!clipboard.Paused) await Task.Run(() => history.Record(content, DateTime.UtcNow));
+            return true;
+        }
+
         public async Task<Outcome> Activate(Row row, bool alternate)
         {
             var clip = (Clip)row.Item;

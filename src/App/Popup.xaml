@@ -128,7 +128,7 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <Border Background="{DynamicResource Field}" CornerRadius="8" Padding="12,0" Height="46" Margin="0,8,0,0">
+      <Border x:Name="Field" Cursor="IBeam" Background="{DynamicResource Field}" CornerRadius="8" Padding="12,0" Height="46" Margin="0,8,0,0">
         <DockPanel>
           <TextBlock DockPanel.Dock="Left" Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
                      VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource Muted}"/>
@@ -141,7 +141,8 @@
                      FocusVisualStyle="{x:Null}" MaxLength="1000">
               <TextBox.Template>
                 <ControlTemplate TargetType="TextBox">
-                  <ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="Center"
+                  <!-- 가운데 정렬하지 않는다. 높이를 채워야 글자 줄의 위아래를 눌러도 클릭을 받는다. -->
+                  <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
                                 HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
                 </ControlTemplate>
               </TextBox.Template>

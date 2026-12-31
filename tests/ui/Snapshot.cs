@@ -94,7 +94,7 @@ namespace Trove
                 new FakeMode { Id = ModeId.Files, Title = "파일", Hint = new FilesMode(null, null).Hint },
                 new FakeMode { Id = ModeId.Folders, Title = "폴더", Hint = new FoldersMode(null).Hint },
             };
-            var popup = new Popup(modes, new[] { "Win+V", "Win+F", "Win+Z" }, e => Console.Error.WriteLine(e));
+            var popup = new Popup(modes, new[] { "Win+V", "Win+F", "Win+Z" }, null, e => Console.Error.WriteLine(e));
             var window = popup.Window;
             Theme.Apply(window.Resources, dark);
             Call(popup, "Select", ((ModeTab[])typeof(Popup).GetField("tabs", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(popup))[(int)mode]);
