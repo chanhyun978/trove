@@ -13,16 +13,18 @@ namespace Trove
 
         readonly EverythingClient everything;
         readonly FoldersMode folders;
+        readonly Func<string, Task<bool>> copy;
 
-        public FilesMode(EverythingClient everything, FoldersMode folders)
+        public FilesMode(EverythingClient everything, FoldersMode folders, Func<string, Task<bool>> copy)
         {
+            this.copy = copy;
             this.folders = folders;
             this.everything = everything;
         }
 
         public ModeId Id { get { return ModeId.Files; } }
         public string Title { get { return "파일"; } }
-        public string Hint { get { return "Enter 들어가기·열기 · Ctrl+Enter 탐색기에서 열기 · Ctrl+H/L 페이지"; } }
+        public string Hint { get { return "Enter 들어가기·열기 · Ctrl+Enter 탐색기에서 열기 · Ctrl+Y 경로 복사"; } }
 
         public void Opened() { }
 
@@ -93,6 +95,12 @@ namespace Trove
                 : alternate ? Shell.Reveal(file.Path)
                 : Shell.OpenFile(file.Path));
             return error == null ? Outcome.Close : Outcome.Error(error);
+        }
+
+        public async Task<Outcome> Copy(Row row)
+        {
+            if (row.Item == StartEverything) return Outcome.Ignored;
+            return await copy(((FoundFile)row.Item).Path) ? Outcome.Close : Outcome.CopyFailed;
         }
 
         public Outcome Step(Row row, int direction) { return Outcome.Page(direction); }

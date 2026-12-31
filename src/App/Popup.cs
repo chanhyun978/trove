@@ -55,7 +55,7 @@ namespace Trove
         readonly TextBox query;
         readonly ListBox results;
         readonly TextBlock placeholder, location, status, hints, empty, previewText, previewInfo;
-        readonly FrameworkElement preview;
+        readonly FrameworkElement preview, viewer;
         readonly Image previewPicture;
         readonly ModeTab[] tabs;
         readonly Func<string, Task<bool>> copy;
@@ -106,6 +106,9 @@ namespace Trove
             previewText = (TextBlock)window.FindName("PreviewText");
             previewInfo = (TextBlock)window.FindName("PreviewInfo");
             previewPicture = (Image)window.FindName("PreviewPicture");
+            viewer = (FrameworkElement)window.FindName("Viewer");
+            viewer.MouseLeftButtonUp += (s, e) => CloseViewer();
+            previewPicture.MouseLeftButtonUp += (s, e) => ToggleViewer();
             results.SelectionChanged += (s, e) => ShowPreview(SelectedRow);
 
             tabs = modes.Select((m, i) => new ModeTab(m, shortcuts[i], SwitchTo)).ToArray();
@@ -120,6 +123,7 @@ namespace Trove
             query.TextChanged += (s, e) =>
             {
                 placeholder.Visibility = query.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
+                CloseViewer();
                 if (!settingQuery && isOpen) searching = Refresh(null);
             };
             var field = (FrameworkElement)window.FindName("Field");
@@ -262,6 +266,29 @@ namespace Trove
             previewText.Text = content == null ? "" : content.Text;
             previewInfo.Text = content == null ? "" : content.Info;
             previewPicture.DataContext = content == null ? null : row;
+            // 크게 보는 중에 다른 이미지로 옮기면 그 이미지를 이어서 보여준다.
+            if (viewer.Visibility != Visibility.Visible) return;
+            if (row != null && row.LoadFullPicture != null) viewer.DataContext = row;
+            else CloseViewer();
+        }
+
+        /// <summary>고른 이미지를 창 전체로 보여주거나 되돌린다. 검색창은 뒤에서 계속 키를 받는다.</summary>
+        void ToggleViewer()
+        {
+            if (viewer.Visibility == Visibility.Visible)
+            {
+                CloseViewer();
+                return;
+            }
+            if (SelectedRow == null || SelectedRow.LoadFullPicture == null) return;
+            viewer.DataContext = SelectedRow;
+            viewer.Visibility = Visibility.Visible;
+        }
+
+        void CloseViewer()
+        {
+            viewer.Visibility = Visibility.Collapsed;
+            viewer.DataContext = null;
         }
 
         void SetStatus(string text, bool warning)
@@ -364,11 +391,16 @@ namespace Trove
 
         Row SelectedRow { get { return (Row)results.SelectedItem; } }
 
-        async Task Activate(bool alternate)
+        Task Activate(bool alternate)
+        {
+            return RunOnRow(row => current.Mode.Activate(row, alternate));
+        }
+
+        async Task RunOnRow(Func<Row, Task<Outcome>> action)
         {
             if (SelectedRow == null) return;
             int startedIn = session;
-            var outcome = await current.Mode.Activate(SelectedRow, alternate);
+            var outcome = await action(SelectedRow);
             if (startedIn == session) await Interpret(outcome);
         }
 
@@ -443,7 +475,7 @@ namespace Trove
             bool noQuery = query.Text.Length == 0;
             switch (key)
             {
-                case Key.Escape: return () => Close(true);
+                case Key.Escape: return () => { if (viewer.Visibility == Visibility.Visible) CloseViewer(); else Close(true); };
                 case Key.Tab:
                     if (plain) return () => CycleMode(1);
                     if (shift) return () => CycleMode(-1);
@@ -455,6 +487,8 @@ namespace Trove
                 case Key.Down: return plain ? Moving(1) : null;
                 case Key.K: return ctrl ? Moving(-1) : null;
                 case Key.J: return ctrl ? Moving(1) : null;
+                case Key.Y: return ctrl ? Copying() : null;
+                case Key.P: return ctrl ? Viewing() : null;
                 case Key.PageUp: return plain ? Paging(-1) : null;
                 case Key.PageDown: return plain ? Paging(1) : null;
                 case Key.H: return ctrl ? Stepping(-1) : null;
@@ -472,6 +506,8 @@ namespace Trove
         }
 
         Action Moving(int by) { return () => Enqueue(() => MoveTo(results.SelectedIndex + by)); }
+        Action Copying() { return () => Enqueue(() => RunOnRow(row => current.Mode.Copy(row))); }
+        Action Viewing() { return () => Enqueue(() => ToggleViewer()); }
         Action Paging(int direction) { return () => Enqueue(() => MovePage(direction)); }
         Action Stepping(int direction) { return () => Enqueue(() => Interpret(current.Mode.Step(SelectedRow, direction))); }
 

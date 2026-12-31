@@ -137,7 +137,9 @@ static class E2E
         Until(() => Selected() == "trove-e2e alpha first", 2000);
         SetTargetText("");
         Ctrl(Keys.Enter);
-        Check("Ctrl+Enter는 복사만 한다", () => !IsOpen() && Clipboard.GetText() == "trove-e2e alpha first" && TargetText() == "");
+        Check("클립보드에서 Ctrl+Enter는 아무 일도 하지 않는다", IsOpen);
+        Ctrl(Keys.Y);
+        Check("Ctrl+Y는 복사만 한다", () => !IsOpen() && Clipboard.GetText() == "trove-e2e alpha first" && TargetText() == "");
     }
 
     static void KoreanIme()
@@ -266,6 +268,24 @@ static class E2E
         Ctrl(Keys.Enter);
         Check("파일 검색에서 폴더에 Ctrl+Enter를 누르면 탐색기로 연다", () => ExplorerShows(dir), 10000);
         CloseTestExplorers();
+        FocusTarget();
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText(stem + ".cmd");
+        Until(() => Top(1).SequenceEqual(new[] { stem + ".cmd" }), 5000);
+        Ctrl(Keys.Y);
+        Check("파일에서 Ctrl+Y가 경로를 복사하고 닫는다", () => !IsOpen() && Clipboard.GetText() == Path.Combine(root, stem + ".cmd"));
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText(stem + "dir");
+        Until(() => Top(1).SequenceEqual(new[] { stem + "dir" }), 5000);
+        Press(Keys.Enter);
+        Until(() => Mode() == "Folders" && Selected() == "inner", 3000);
+        Ctrl(Keys.Y);
+        Check("폴더에서 Ctrl+Y가 경로를 복사하고 닫는다", () => !IsOpen() && Clipboard.GetText() == inner);
+        Win(Keys.V);
+        Check("복사한 경로가 클립보드 기록 맨 위에 있다", () => Top(1).SequenceEqual(new[] { inner }));
+        Press(Keys.Escape);
     }
 
     static void Wheel()
@@ -314,6 +334,12 @@ static class E2E
         Press(Keys.Escape);
     }
 
+    static bool Has(string id)
+    {
+        AutomationElement e = Window().FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+        return e != null && !e.Current.IsOffscreen;
+    }
+
     static void LargePicture()
     {
         using (var image = new Bitmap(1600, 900))
@@ -331,6 +357,24 @@ static class E2E
             return picture.Width > window.Width * 0.42 && Math.Abs(picture.Width / picture.Height - 16.0 / 9) < 0.03;
         });
         Shot("large-picture");
+        double before = ById("PreviewPicture").Current.BoundingRectangle.Width;
+        Ctrl(Keys.P);
+        Check("Ctrl+P가 이미지를 창 전체로 보여준다", () => ById("FullPicture").Current.BoundingRectangle.Width > before * 1.8);
+        Shot("full-picture");
+        Press(Keys.Escape);
+        Check("Esc는 크게 보기만 닫는다", () => IsOpen() && !Has("FullPicture"));
+        Ctrl(Keys.P);
+        Until(() => Has("FullPicture"), 2000);
+        Press(Keys.Down);
+        Check("글 항목으로 옮기면 크게 보기가 닫힌다", () => !Has("FullPicture") && Selected() != "이미지 1600×900");
+        Ctrl(Keys.P);
+        Check("글 항목에서는 Ctrl+P가 아무 일도 하지 않는다", () => IsOpen() && !Has("FullPicture"));
+        Press(Keys.Up);
+        System.Windows.Rect small = ById("PreviewPicture").Current.BoundingRectangle;
+        Click(new Point((int)(small.X + small.Width / 2), (int)(small.Y + small.Height / 2)));
+        Check("미리보기 이미지를 클릭해도 크게 보인다", () => Has("FullPicture"));
+        TypeText("a");
+        Check("검색어를 치면 목록으로 돌아온다", () => !Has("FullPicture") && QueryText() == "a");
         Press(Keys.Escape);
     }
 
@@ -493,7 +537,7 @@ static class E2E
         Press(Keys.Down);
         Until(() => Selected() == "이미지 64×48", 2000);
         Check("미리보기에 고른 항목이 보인다", () => ById("PreviewInfo").Current.Name == "이미지 64×48");
-        Ctrl(Keys.Enter);
+        Ctrl(Keys.Y);
         Check("이미지를 다시 클립보드에 올린다", () =>
         {
             using (var image = Clipboard.GetImage() as Bitmap)

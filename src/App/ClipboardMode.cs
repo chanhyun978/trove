@@ -15,6 +15,7 @@ namespace Trove
         const int PictureWidth = 320, PictureHeight = 128;
         // 미리보기 칸(약 400×400)을 200% 배율에서도 채운다.
         const int LargePictureSize = 800;
+        const int FullPictureSize = 1800;
         const int MaxCachedPictures = 40;
         const int MaxPreviewLength = 1500;
         const string TextGlyph = "\uE8E4";
@@ -31,7 +32,7 @@ namespace Trove
 
         public ModeId Id { get { return ModeId.Clipboard; } }
         public string Title { get { return "클립보드"; } }
-        public string Hint { get { return "Enter 붙여넣기 · Ctrl+Enter 복사만 · Shift+Delete 삭제"; } }
+        public string Hint { get { return "Enter 붙여넣기 · Ctrl+Y 복사만 · Ctrl+P 이미지 크게 · Shift+Delete 삭제"; } }
 
         public void Opened() { }
 
@@ -84,6 +85,7 @@ namespace Trove
                     break;
                 case ClipKind.Image:
                     row = new Row { Title = text, IsPicture = true, LoadLargePicture = () => Decode(clip.Id, LargePictureSize, LargePictureSize) };
+                    row.LoadFullPicture = () => Decode(clip.Id, FullPictureSize, FullPictureSize);
                     ImageSource cached;
                     if (pictures.TryGetValue(clip.Id, out cached)) row.Icon = cached;
                     else row.LoadPicture = () => LoadPicture(clip.Id);
@@ -135,8 +137,8 @@ namespace Trove
             return picture;
         }
 
-        /// <summary>검색창에서 복사한 글을 클립보드에 올리고, 기록 중이면 기록한다.</summary>
-        public async Task<bool> Copy(string text)
+        /// <summary>검색어나 경로 같은 글을 클립보드에 올리고, 기록 중이면 기록한다.</summary>
+        public async Task<bool> CopyText(string text)
         {
             var content = ClipContent.OfText(text, new Dictionary<string, byte[]>());
             if (!await clipboard.Write(content)) return false;
@@ -144,14 +146,24 @@ namespace Trove
             return true;
         }
 
-        public async Task<Outcome> Activate(Row row, bool alternate)
+        public Task<Outcome> Activate(Row row, bool alternate)
+        {
+            return alternate ? Task.FromResult(Outcome.Ignored) : Reuse(row, Outcome.CloseAndPaste);
+        }
+
+        public Task<Outcome> Copy(Row row)
+        {
+            return Reuse(row, Outcome.Close);
+        }
+
+        async Task<Outcome> Reuse(Row row, Outcome done)
         {
             var clip = (Clip)row.Item;
             var content = await Task.Run(() => history.Load(clip.Id));
             if (content == null) return Outcome.Error("이미 지워진 항목입니다.");
-            if (!await clipboard.Write(content)) return Outcome.Error("다른 프로그램이 클립보드를 쓰고 있어 복사하지 못했습니다.");
+            if (!await clipboard.Write(content)) return Outcome.CopyFailed;
             await Task.Run(() => history.Record(content, DateTime.UtcNow));
-            return alternate ? Outcome.Close : Outcome.CloseAndPaste;
+            return done;
         }
 
         public Outcome Step(Row row, int direction) { return Outcome.Page(direction); }

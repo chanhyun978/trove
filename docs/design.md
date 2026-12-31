@@ -38,6 +38,7 @@ interface IMode {
     void Opened();                                            // 창이 열리거나 이 모드로 바뀔 때
     Task<ResultPage> Search(string query, CancellationToken ct);
     Task<Outcome> Activate(Row row, bool alternate);          // Enter, Ctrl+Enter
+    Task<Outcome> Copy(Row row);                              // Ctrl+Y
     Outcome Step(Row row, int direction);                     // Ctrl+H/L, 목록이 비면 row는 null
     Outcome Back();                                           // 빈 검색어에서 Backspace
     Outcome Remove(Row row);                                  // Shift+Delete
@@ -64,7 +65,7 @@ interface IMode {
 
 - 텍스트(HTML, RTF 서식 포함), 이미지(PNG), 파일 목록을 최근 사용 순으로 보여준다.
 - 같은 내용을 다시 복사하면 새 항목을 만들지 않고 기존 항목이 맨 위로 온다. 목록에서 고른 경우도 같은 `Record` 경로를 탄다.
-- Enter는 클립보드에 올리고 이전 창에 붙여넣는다. Ctrl+Enter는 클립보드에 올리기만 한다. Shift+Delete는 항목을 지운다.
+- Enter는 클립보드에 올리고 이전 창에 붙여넣는다. Ctrl+Y는 클립보드에 올리기만 한다. Ctrl+P는 이미지를 창 전체로 보여준다. Shift+Delete는 항목을 지운다.
 - `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`가 있거나 `CanIncludeInClipboardHistory`가 0이면 저장하지 않는다. 비밀번호 관리자가 쓰는 표시다.
 - 최대 5,000개를 보관하고, 이미지는 최근 200개만 남긴다.
 - 검색은 fzf 확장 문법을 따른다. 공백은 AND, `'단어`는 정확히 포함, `^`는 시작, `$`는 끝, `!`는 제외. 대문자가 있으면 대소문자를 가린다.
@@ -72,14 +73,14 @@ interface IMode {
 ### 파일 (Win+F)
 
 - Everything 문법을 그대로 전달하고 최대 200개를 보여준다. 전체 개수는 상태 줄에 쓴다. 검색어가 비어 있으면 묻지 않고 입력 안내만 보여준다.
-- 파일에서 Enter는 열고, Ctrl+Enter는 탐색기에서 선택한 상태로 보여준다. 폴더에서 Enter는 폴더 모드로 바꿔 그 안을 보여주고, Ctrl+Enter는 탐색기에서 연다. 폴더를 가리키는 바로가기의 Enter는 폴더와 같다(폴더 모드도 같다). Ctrl+H/L은 페이지 이동이다.
+- 파일에서 Enter는 열고, Ctrl+Enter는 탐색기에서 선택한 상태로 보여준다. 폴더에서 Enter는 폴더 모드로 바꿔 그 안을 보여주고, Ctrl+Enter는 탐색기에서 연다. 폴더를 가리키는 바로가기의 Enter는 폴더와 같다(폴더 모드도 같다). Ctrl+Y는 경로를 복사한다. Ctrl+H/L은 페이지 이동이다.
 - Everything이 꺼져 있으면 그 사실과 "Enter를 누르면 시작"을 행으로 보여준다.
 
 ### 폴더 (Win+Z)
 
 - 처음 화면은 frecency 순 목록이다. 점수는 zoxide와 같다: 방문마다 rank +1, 마지막 방문이 1시간 이내면 ×4, 1일 ×2, 1주 ×0.5, 그 이상 ×0.25. rank 합이 10,000을 넘으면 모두 0.9배로 줄이고 1 미만은 지운다.
 - 검색은 경로에 퍼지로 맞춘다. 마지막 폴더 이름에서 맞은 결과가 상위 경로에서만 맞은 결과보다 앞선다. 비슷하면 frecency가 가른다.
-- Enter는 폴더 안으로 들어가 하위 폴더와 파일을 보여주고 방문으로 기록한다. 파일에서 Enter는 연다. Ctrl+Enter는 탐색기에서 연다(파일은 선택 상태로).
+- Enter는 폴더 안으로 들어가 하위 폴더와 파일을 보여주고 방문으로 기록한다. 파일에서 Enter는 연다. Ctrl+Enter는 탐색기에서 연다(파일은 선택 상태로). Ctrl+Y는 경로를 복사한다.
 - Ctrl+L은 들어가기, Ctrl+H와 빈 검색어의 Backspace는 상위 폴더로 가기다. 드라이브 루트에서 올라가면 frecency 목록으로 돌아간다.
 - 방문은 탐색기에서도 모은다. 1초마다 `Shell.Application`의 창 목록을 읽어 (창, 경로) 쌍이 새로 생기면 방문 1회다. 처음 실행 때는 Windows의 "자주 사용하는 폴더"로 채운다.
 - 없어진 폴더는 들어가려 할 때 목록에서 지우고 알린다. 폴더가 열리는지는 `Activate`가 아니라 뒤이은 `Search`가 확인하고, 안 열리면 이전 위치로 돌아간다.
@@ -105,4 +106,4 @@ interface IMode {
 
 ## UI 자동화 이름
 
-창 제목 `Trove`. AutomationId: 검색창 `Query`, 목록 `Results`, 상태 줄 `Status`, 현재 경로 `Location`, 미리보기 `PreviewText`·`PreviewInfo`, 탭 `Tab.Clipboard`, `Tab.Files`, `Tab.Folders`(선택 여부는 SelectionItem 패턴). 목록 항목의 Name은 행 제목이다.
+창 제목 `Trove`. AutomationId: 검색창 `Query`, 목록 `Results`, 상태 줄 `Status`, 현재 경로 `Location`, 미리보기 `PreviewText`·`PreviewInfo`·`PreviewPicture`, 크게 보기 `FullPicture`, 탭 `Tab.Clipboard`, `Tab.Files`, `Tab.Folders`(선택 여부는 SelectionItem 패턴). 목록 항목의 Name은 행 제목이다.

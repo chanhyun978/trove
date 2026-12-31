@@ -9,17 +9,19 @@ namespace Trove
     {
         readonly FolderBrowser browser;
         readonly FolderRanking ranking;
+        readonly Func<string, Task<bool>> copy;
         string startAt;
 
-        public FoldersMode(FolderRanking ranking)
+        public FoldersMode(FolderRanking ranking, Func<string, Task<bool>> copy)
         {
+            this.copy = copy;
             this.ranking = ranking;
             browser = new FolderBrowser(ranking);
         }
 
         public ModeId Id { get { return ModeId.Folders; } }
         public string Title { get { return "폴더"; } }
-        public string Hint { get { return "Enter 들어가기·열기 · Ctrl+Enter 탐색기에서 열기 · Ctrl+H 위로"; } }
+        public string Hint { get { return "Enter 들어가기·열기 · Ctrl+Enter 탐색기에서 열기 · Ctrl+Y 경로 복사 · Ctrl+H 위로"; } }
 
         public void Opened()
         {
@@ -74,6 +76,11 @@ namespace Trove
                 : alternate ? Shell.Reveal(entry.Path)
                 : Shell.OpenFile(entry.Path));
             return error == null ? Outcome.Close : Outcome.Error(error);
+        }
+
+        public async Task<Outcome> Copy(Row row)
+        {
+            return await copy(((FolderEntry)row.Item).Path) ? Outcome.Close : Outcome.CopyFailed;
         }
 
         public Outcome Step(Row row, int direction)

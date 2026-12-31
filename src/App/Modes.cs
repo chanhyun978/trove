@@ -17,6 +17,8 @@ namespace Trove
         void Opened();
         Task<ResultPage> Search(string query, CancellationToken ct);
         Task<Outcome> Activate(Row row, bool alternate);
+        /// <summary>붙여넣지 않고 클립보드에만 올린다. 파일과 폴더는 경로를 올린다.</summary>
+        Task<Outcome> Copy(Row row);
         /// <param name="row">목록이 비어 있으면 null.</param>
         Outcome Step(Row row, int direction);
         Outcome Back();
@@ -35,6 +37,7 @@ namespace Trove
         public static Outcome Page(int direction) { return new Outcome { Kind = OutcomeKind.Page, Direction = direction }; }
         /// <summary>검색어를 비우고 다른 모드로 바꾼다.</summary>
         public static Outcome SwitchTo(ModeId mode) { return new Outcome { Kind = OutcomeKind.SwitchMode, Mode = mode }; }
+        public static readonly Outcome CopyFailed = Error("다른 프로그램이 클립보드를 쓰고 있어 복사하지 못했습니다.");
         public static Outcome Error(string message) { return new Outcome { Kind = OutcomeKind.Error, Message = message }; }
 
         public OutcomeKind Kind { get; private set; }
@@ -82,6 +85,9 @@ namespace Trove
 
         /// <summary>미리보기 칸에 맞는 큰 그림. 목록의 썸네일과 따로 읽는다.</summary>
         public Func<ImageSource> LoadLargePicture { get; set; }
+        /// <summary>창 전체로 볼 때 쓰는 그림. null이면 크게 볼 수 없다.</summary>
+        public Func<ImageSource> LoadFullPicture { get; set; }
+        public ImageSource FullPicture { get { return LoadFullPicture == null ? null : LoadFullPicture(); } }
         public ImageSource PreviewPicture { get { return LoadLargePicture == null ? null : LoadLargePicture(); } }
 
         public override string ToString() { return Title.Text; }
