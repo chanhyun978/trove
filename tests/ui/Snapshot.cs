@@ -43,6 +43,7 @@ namespace Trove
             {
                 string suffix = dark ? "-dark.png" : ".png";
                 Render(Path.Combine(output, "clipboard" + suffix), dark, ModeId.Clipboard, "", Clips(), 0);
+                Render(Path.Combine(output, "clipboard-image" + suffix), dark, ModeId.Clipboard, "", Clips(), 2);
                 Render(Path.Combine(output, "files" + suffix), dark, ModeId.Files, "보고서", Files(), 1);
                 Render(Path.Combine(output, "folders" + suffix), dark, ModeId.Folders, "", Folders(), 0);
             }
@@ -64,7 +65,32 @@ namespace Trove
                 Meta = i == 0 ? "방금" : i * 7 + "분 전",
                 LoadPreview = () => new Preview { Text = t, Info = t.Length + "자 · " + (t.Count(c => c == '\n') + 1) + "줄" },
             }).ToList();
+            var picture = Picture();
+            rows.Insert(2, new Row
+            {
+                Title = new MarkedText("이미지 1600×900"),
+                IsPicture = true,
+                Icon = picture,
+                Meta = "10분 전",
+                LoadPreview = () => new Preview { Info = "이미지 1600×900" },
+                LoadLargePicture = () => picture,
+            });
             return new ResultPage { Rows = rows, Status = "기록 128개" };
+        }
+
+        static ImageSource Picture()
+        {
+            var drawing = new DrawingVisual();
+            using (var g = drawing.RenderOpen())
+            {
+                g.DrawRectangle(new LinearGradientBrush(Color.FromRgb(20, 90, 110), Color.FromRgb(240, 170, 110), 90), null, new Rect(0, 0, 1600, 900));
+                g.DrawEllipse(Brushes.LightYellow, null, new Point(1150, 420), 110, 110);
+                g.DrawGeometry(new SolidColorBrush(Color.FromRgb(18, 50, 60)), null, Geometry.Parse("M0,900 L0,640 L420,380 L760,700 L1050,520 L1600,760 L1600,900 Z"));
+            }
+            var bitmap = new RenderTargetBitmap(1600, 900, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(drawing);
+            bitmap.Freeze();
+            return bitmap;
         }
 
         static ResultPage Files()

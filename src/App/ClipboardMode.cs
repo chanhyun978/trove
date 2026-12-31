@@ -13,6 +13,8 @@ namespace Trove
         const int PreviewLength = 200;
         const int CaptureWaitMs = 300;
         const int PictureWidth = 320, PictureHeight = 128;
+        // 미리보기 칸(약 400×400)을 200% 배율에서도 채운다.
+        const int LargePictureSize = 800;
         const int MaxCachedPictures = 40;
         const int MaxPreviewLength = 1500;
         const string TextGlyph = "\uE8E4";
@@ -81,7 +83,7 @@ namespace Trove
                         row.Title = new MarkedText(row.Title.Text + " 외 " + clip.Text.Count(c => c == '\n') + "개", row.Title.Positions);
                     break;
                 case ClipKind.Image:
-                    row = new Row { Title = text, IsPicture = true };
+                    row = new Row { Title = text, IsPicture = true, LoadLargePicture = () => Decode(clip.Id, LargePictureSize, LargePictureSize) };
                     ImageSource cached;
                     if (pictures.TryGetValue(clip.Id, out cached)) row.Icon = cached;
                     else row.LoadPicture = () => LoadPicture(clip.Id);
@@ -118,11 +120,16 @@ namespace Trove
             pictures.Clear();
         }
 
-        ImageSource LoadPicture(long id)
+        ImageSource Decode(long id, int maxWidth, int maxHeight)
         {
             var content = history.Load(id);
-            if (content == null) return null;
-            var picture = ClipboardImage.Thumbnail(content.Formats[ClipContent.Png], PictureWidth, PictureHeight);
+            return content == null ? null : ClipboardImage.Thumbnail(content.Formats[ClipContent.Png], maxWidth, maxHeight);
+        }
+
+        ImageSource LoadPicture(long id)
+        {
+            var picture = Decode(id, PictureWidth, PictureHeight);
+            if (picture == null) return null;
             if (pictures.Count >= MaxCachedPictures) pictures.Clear();
             pictures[id] = picture;
             return picture;

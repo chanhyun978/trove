@@ -66,6 +66,7 @@ static class E2E
             Run("폴더", Folders);
             Run("마우스 휠", Wheel);
             Run("이미지와 비공개 복사", ImagesAndPrivate);
+            Run("큰 이미지 미리보기", LargePicture);
             Run("메모리", Memory);
             Check("오류 로그가 없다", () => !File.Exists(Path.Combine(root, "data", "trove.log")));
         }
@@ -217,6 +218,8 @@ static class E2E
         string stem = Path.GetFileName(root).Replace("trove-e2e-", "tvfile");
         string marker = Path.Combine(root, "opened.marker");
         File.WriteAllText(Path.Combine(root, stem + ".cmd"), "@echo opened> \"" + marker + "\"\r\n");
+        // Trove는 검색어가 바뀔 때만 묻는다. Everything이 새 파일을 색인한 뒤에 검색한다.
+        Thread.Sleep(3000);
         FocusTarget();
         Win(Keys.F);
         Until(IsOpen, 3000);
@@ -308,6 +311,26 @@ static class E2E
         Check("멈춘 커서 아래에 창이 떠도 첫 행을 고른다", () => Selected() == Top(1)[0]);
         Scroll(-120);
         Check("창이 뜬 직후의 첫 휠도 선택을 옮긴다", () => Selected() == Top(2)[1]);
+        Press(Keys.Escape);
+    }
+
+    static void LargePicture()
+    {
+        using (var image = new Bitmap(1600, 900))
+        {
+            using (Graphics g = Graphics.FromImage(image)) { g.Clear(Color.SteelBlue); g.FillEllipse(Brushes.Gold, 500, 150, 600, 600); }
+            Clipboard.SetDataObject(image, true, 20, 50);
+        }
+        Thread.Sleep(1000);
+        FocusTarget();
+        Win(Keys.V);
+        Until(() => IsOpen() && Selected() == "이미지 1600×900", 4000);
+        Check("캡처 이미지가 미리보기 칸을 가로로 채운다", () =>
+        {
+            System.Windows.Rect picture = ById("PreviewPicture").Current.BoundingRectangle, window = Window().Current.BoundingRectangle;
+            return picture.Width > window.Width * 0.42 && Math.Abs(picture.Width / picture.Height - 16.0 / 9) < 0.03;
+        });
+        Shot("large-picture");
         Press(Keys.Escape);
     }
 

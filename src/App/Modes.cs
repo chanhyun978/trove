@@ -80,7 +80,9 @@ namespace Trove
         /// <summary>화면에 보이는 행만, 비동기 바인딩으로 UI 스레드 밖에서 읽는다.</summary>
         public ImageSource Picture { get { return LoadPicture == null ? null : LoadPicture(); } }
 
-        public ImageSource PreviewPicture { get { return IsPicture ? Icon ?? Picture : null; } }
+        /// <summary>미리보기 칸에 맞는 큰 그림. 목록의 썸네일과 따로 읽는다.</summary>
+        public Func<ImageSource> LoadLargePicture { get; set; }
+        public ImageSource PreviewPicture { get { return LoadLargePicture == null ? null : LoadLargePicture(); } }
 
         public override string ToString() { return Title.Text; }
 
