@@ -1,0 +1,126 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Media;
+
+namespace Trove
+{
+    public sealed class ClipboardMode : IMode
+    {
+        const int PreviewLength = 200;
+        const int CaptureWaitMs = 300;
+        const int PictureWidth = 320, PictureHeight = 128;
+        const int MaxCachedPictures = 2 * ClipHistory.MaxImages;
+        const string TextGlyph = "\uE8E4";
+
+        readonly ClipHistory history;
+        readonly ClipboardService clipboard;
+        readonly ConcurrentDictionary<long, ImageSource> pictures = new ConcurrentDictionary<long, ImageSource>();
+
+        public ClipboardMode(ClipHistory history, ClipboardService clipboard)
+        {
+            this.history = history;
+            this.clipboard = clipboard;
+        }
+
+        public ModeId Id { get { return ModeId.Clipboard; } }
+        public string Title { get { return "클립보드"; } }
+        public string Hint { get { return "Enter 붙여넣기 · Ctrl+Enter 복사만 · Shift+Delete 삭제"; } }
+
+        public void Opened() { }
+
+        public async Task<ResultPage> Search(string query, CancellationToken ct)
+        {
+            // 방금 복사한 큰 이미지가 아직 변환 중일 수 있다.
+            await Task.WhenAny(clipboard.WhenRecorded, Task.Delay(CaptureWaitMs, ct));
+            return await Task.Run(() => Find(query, ct), ct);
+        }
+
+        ResultPage Find(string query, CancellationToken ct)
+        {
+            var fuzzy = FuzzyQuery.Parse(query);
+            var items = history.Items;
+            var hits = new List<KeyValuePair<Clip, FuzzyMatch>>();
+            foreach (var clip in items)
+            {
+                ct.ThrowIfCancellationRequested();
+                var match = fuzzy.Match(clip.Text);
+                if (match != null) hits.Add(new KeyValuePair<Clip, FuzzyMatch>(clip, match));
+            }
+
+            var now = DateTime.UtcNow;
+            var rows = new List<Row>(hits.Count);
+            // 안정 정렬이라 점수가 같으면 최근 순서가 남는다.
+            foreach (var hit in hits.OrderByDescending(h => h.Value.Score))
+            {
+                ct.ThrowIfCancellationRequested();
+                rows.Add(ToRow(hit.Key, hit.Value.Positions, now));
+            }
+            return new ResultPage
+            {
+                Rows = rows,
+                Status = fuzzy.IsEmpty ? "기록 " + Format.Count(items.Count) + "개" : Format.Count(items.Count) + "개 중 " + Format.Count(rows.Count) + "개",
+                EmptyText = items.Count == 0 ? "복사한 내용이 여기에 쌓입니다" : "맞는 기록이 없습니다",
+            };
+        }
+
+        Row ToRow(Clip clip, int[] positions, DateTime now)
+        {
+            var text = new MarkedText(clip.Text, positions);
+            Row row;
+            switch (clip.Kind)
+            {
+                case ClipKind.Files:
+                    int firstEnd = clip.Text.IndexOf('\n');
+                    row = Row.ForPath(firstEnd < 0 ? text : text.Slice(0, firstEnd), false);
+                    if (firstEnd >= 0)
+                        row.Title = new MarkedText(row.Title.Text + " 외 " + clip.Text.Count(c => c == '\n') + "개", row.Title.Positions);
+                    break;
+                case ClipKind.Image:
+                    row = new Row { Title = text, IsPicture = true };
+                    ImageSource cached;
+                    if (pictures.TryGetValue(clip.Id, out cached)) row.Icon = cached;
+                    else row.LoadPicture = () => LoadPicture(clip.Id);
+                    break;
+                default:
+                    row = new Row { Title = text.Preview(PreviewLength), Glyph = TextGlyph };
+                    break;
+            }
+            row.Meta = Format.Ago(clip.LastUsedUtc, now);
+            row.Item = clip;
+            return row;
+        }
+
+        ImageSource LoadPicture(long id)
+        {
+            var content = history.Load(id);
+            if (content == null) return null;
+            var picture = ClipboardImage.Thumbnail(content.Formats[ClipContent.Png], PictureWidth, PictureHeight);
+            if (pictures.Count >= MaxCachedPictures) pictures.Clear();
+            pictures[id] = picture;
+            return picture;
+        }
+
+        public async Task<Outcome> Activate(Row row, bool alternate)
+        {
+            var clip = (Clip)row.Item;
+            var content = await Task.Run(() => history.Load(clip.Id));
+            if (content == null) return Outcome.Error("이미 지워진 항목입니다.");
+            if (!await clipboard.Write(content)) return Outcome.Error("다른 프로그램이 클립보드를 쓰고 있어 복사하지 못했습니다.");
+            await Task.Run(() => history.Record(content, DateTime.UtcNow));
+            return alternate ? Outcome.Close : Outcome.CloseAndPaste;
+        }
+
+        public Outcome Step(Row row, int direction) { return Outcome.Page(direction); }
+        public Outcome Back() { return Outcome.Ignored; }
+
+        public Outcome Remove(Row row)
+        {
+            history.Delete(((Clip)row.Item).Id);
+            return Outcome.Refresh;
+        }
+    }
+}

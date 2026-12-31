@@ -1,0 +1,677 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Automation;
+using System.Windows.Forms;
+
+// 실제 Trove.exe에 키와 마우스를 보내고 UI 자동화로 결과를 읽는다.
+// 사람이 키나 마우스 버튼을 누르면 즉시 멈춘다.
+// 사용법: e2e.exe <Trove.exe> [시작 전 유휴 초] [화면 갈무리 폴더]
+static class E2E
+{
+    static string root, shots;
+    static Process app;
+    static TargetForm target;
+    static int passed, failed;
+    static volatile bool humanInput;
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        string exe = Path.GetFullPath(args[0]);
+        int idleSeconds = args.Length > 1 ? int.Parse(args[1]) : 20;
+        root = Path.Combine(Path.GetTempPath(), "trove-e2e-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        shots = Path.GetFullPath(args.Length > 2 ? args[2] : Path.Combine(root, "shots"));
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(shots);
+
+        if (!WaitForIdle(idleSeconds, 540))
+        {
+            Directory.Delete(root, true);
+            Console.WriteLine("SKIPPED: 사용자가 계속 입력 중이라 시작하지 않았다.");
+            return 3;
+        }
+
+        IDataObject saved = CopyClipboard();
+        var ui = new Thread(() => { target = new TargetForm(); Application.Run(target); });
+        ui.SetApartmentState(ApartmentState.STA);
+        ui.IsBackground = true;
+        ui.Start();
+        StartHumanWatch();
+        try
+        {
+            Until(() => target != null && target.IsHandleCreated && target.Visible, 5000);
+            Start(exe);
+            Run("클립보드", Clipboards);
+            Run("한글 입력기", KoreanIme);
+            Run("닫기", Dismissal);
+            Run("모드 전환", Modes);
+            Run("파일", Files);
+            Run("폴더", Folders);
+            Run("마우스 휠", Wheel);
+            Run("이미지와 비공개 복사", ImagesAndPrivate);
+            Check("오류 로그가 없다", () => !File.Exists(Path.Combine(root, "data", "trove.log")));
+        }
+        catch (HumanInputException) { Console.WriteLine("ABORTED: 사용자 입력이 감지되어 멈췄다."); failed++; }
+        finally
+        {
+            ReleaseModifiers();
+            CloseTestExplorers();
+            if (app != null && !app.HasExited) { app.Kill(); app.WaitForExit(); }
+            if (saved != null) try { Clipboard.SetDataObject(saved, true, 10, 100); } catch (ExternalException e) { Console.WriteLine("클립보드 복원 실패: " + e.Message); }
+            try { Directory.Delete(root, true); } catch (IOException e) { Console.WriteLine("임시 폴더 삭제 실패: " + e.Message); }
+        }
+        Console.WriteLine("{0} passed, {1} failed", passed, failed);
+        return failed == 0 ? 0 : 1;
+    }
+
+    static void Start(string exe)
+    {
+        app = Process.Start(new ProcessStartInfo(exe, "--data-dir \"" + Path.Combine(root, "data") + "\"") { UseShellExecute = false });
+        app.WaitForInputIdle(10000);
+        Thread.Sleep(1500);
+        if (app.HasExited) throw new Exception("Trove가 시작 직후 종료됐다: " + app.ExitCode);
+    }
+
+    // ---- 시나리오 ----
+
+    static void Clipboards()
+    {
+        Copy("trove-e2e alpha first");
+        Copy("trove-e2e bravo second");
+        Copy("trove-e2e charlie third");
+        FocusTarget();
+        Win(Keys.V);
+        Check("Win+V로 클립보드 모드가 열린다", () => IsOpen() && Mode() == "Clipboard");
+        Check("검색창이 키보드 포커스를 가진다", () => Query().Current.HasKeyboardFocus);
+        Check("시작 메뉴가 뜨지 않고 Trove가 앞에 있다", () => ForegroundPid() == app.Id);
+        Check("최근 복사한 순서다", () => Top(3).SequenceEqual(new[] { "trove-e2e charlie third", "trove-e2e bravo second", "trove-e2e alpha first" }));
+        Shot("clipboard");
+        Check("첫 행이 선택돼 있다", () => Selected() == "trove-e2e charlie third");
+        Ctrl(Keys.J);
+        Check("Ctrl+J가 아래로 옮긴다", () => Selected() == "trove-e2e bravo second");
+        Press(Keys.Down);
+        Check("아래 방향키가 아래로 옮긴다", () => Selected() == "trove-e2e alpha first");
+        Ctrl(Keys.K);
+        Check("Ctrl+K가 위로 옮긴다", () => Selected() == "trove-e2e bravo second");
+        Press(Keys.Up);
+        Check("위 방향키가 위로 옮긴다", () => Selected() == "trove-e2e charlie third");
+        Ctrl(Keys.L);
+        Check("Ctrl+L이 뒤쪽으로 옮긴다", () => Selected() != "trove-e2e charlie third");
+        Ctrl(Keys.H);
+        Check("Ctrl+H가 앞쪽으로 옮긴다", () => Selected() == "trove-e2e charlie third");
+
+        TypeText("tealpfi");
+        Check("퍼지 검색이 떨어진 글자를 맞춘다", () => Top(5).SequenceEqual(new[] { "trove-e2e alpha first" }));
+        Shot("clipboard-search");
+        Press(Keys.Enter);
+        Check("Enter가 이전 창에 붙여넣는다", () => TargetText() == "trove-e2e alpha first");
+        Check("Enter 뒤 창이 닫힌다", () => !IsOpen());
+        Win(Keys.V);
+        Check("다시 고른 항목이 맨 위로 온다", () => Top(3).SequenceEqual(new[] { "trove-e2e alpha first", "trove-e2e charlie third", "trove-e2e bravo second" }));
+        Check("열 때 검색어가 비어 있다", () => QueryText() == "");
+        Press(Keys.Escape);
+        Copy("trove-e2e bravo second");
+        Win(Keys.V);
+        Check("다른 프로그램에서 다시 복사해도 맨 위로 온다", () => Top(3).SequenceEqual(new[] { "trove-e2e bravo second", "trove-e2e alpha first", "trove-e2e charlie third" }));
+        Check("중복 항목이 생기지 않는다", () => Top(50).Count(t => t == "trove-e2e bravo second") == 1);
+        Press(Keys.Down);
+        Until(() => Selected() == "trove-e2e alpha first", 2000);
+        SetTargetText("");
+        Ctrl(Keys.Enter);
+        Check("Ctrl+Enter는 복사만 한다", () => !IsOpen() && Clipboard.GetText() == "trove-e2e alpha first" && TargetText() == "");
+    }
+
+    static void KoreanIme()
+    {
+        Copy("trove-e2e 한글 항목");
+        FocusTarget();
+        Win(Keys.V);
+        Until(IsOpen, 3000);
+        Press(Keys.HangulMode);
+        foreach (Keys k in new[] { Keys.G, Keys.K, Keys.S }) Press(k);
+        if (!Until(() => QueryText() == "한", 1500))
+        {
+            Console.WriteLine("  SKIP 한글 입력기로 전환되지 않아 확인하지 못했다. 검색창: " + QueryText());
+            Press(Keys.HangulMode);
+            Press(Keys.Escape);
+            return;
+        }
+        Check("조합 중인 글자로 검색한다", () => Top(5).SequenceEqual(new[] { "trove-e2e 한글 항목" }));
+        SetTargetText("");
+        Press(Keys.Enter);
+        Check("조합 중 Enter 한 번으로 붙여넣는다", () => TargetText() == "trove-e2e 한글 항목");
+        Win(Keys.V);
+        Until(IsOpen, 3000);
+        Ctrl(Keys.J);
+        Check("한글 상태에서도 Ctrl+J가 동작한다", () => Selected() == Top(2)[1]);
+        Press(Keys.HangulMode);
+        Press(Keys.Escape);
+    }
+
+    static void Dismissal()
+    {
+        FocusTarget();
+        Win(Keys.V);
+        Check("창이 열린다", IsOpen);
+        Click(target.ClickPoint);
+        Check("창 밖을 클릭하면 닫힌다", () => !IsOpen());
+        Win(Keys.V);
+        Until(IsOpen, 3000);
+        Press(Keys.Escape);
+        Check("Esc로 닫힌다", () => !IsOpen());
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        Win(Keys.F);
+        Check("같은 단축키를 다시 누르면 닫힌다", () => !IsOpen());
+    }
+
+    static void Modes()
+    {
+        string[] order = { "Clipboard", "Files", "Folders" };
+        Keys[] keys = { Keys.V, Keys.F, Keys.Z };
+        for (int start = 0; start < 3; start++)
+        {
+            FocusTarget();
+            Win(keys[start]);
+            string first = order[start];
+            Check("Win+" + keys[start] + "가 " + first + " 모드로 연다", () => IsOpen() && Mode() == first);
+            for (int step = 1; step <= 3; step++)
+            {
+                Press(Keys.Tab);
+                string next = order[(start + step) % 3];
+                Check("  Tab " + step + "번이면 " + next, () => IsOpen() && Mode() == next);
+            }
+            Shift(Keys.Tab);
+            string previous = order[(start + 2) % 3];
+            Check("  Shift+Tab은 거꾸로 돈다", () => Mode() == previous);
+            Press(Keys.Escape);
+            Until(() => !IsOpen(), 2000);
+        }
+        Win(Keys.V);
+        Until(IsOpen, 3000);
+        Win(Keys.Z);
+        Check("열린 채 다른 단축키를 누르면 모드가 바뀐다", () => IsOpen() && Mode() == "Folders");
+        Press(Keys.Escape);
+    }
+
+    static void Files()
+    {
+        string stem = Path.GetFileName(root).Replace("trove-e2e-", "tvfile");
+        string marker = Path.Combine(root, "opened.marker");
+        File.WriteAllText(Path.Combine(root, stem + ".cmd"), "@echo opened> \"" + marker + "\"\r\n");
+        FocusTarget();
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText(stem);
+        Check("방금 만든 파일을 Everything으로 찾는다", () => Top(1).SequenceEqual(new[] { stem + ".cmd" }), 8000);
+        Shot("files");
+        Press(Keys.Enter);
+        Check("Enter가 파일을 연다", () => File.Exists(marker), 6000);
+        Check("파일을 열면 창이 닫힌다", () => !IsOpen());
+        FocusTarget();
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText(stem);
+        Until(() => Top(1).SequenceEqual(new[] { stem + ".cmd" }), 5000);
+        Ctrl(Keys.Enter);
+        Check("Ctrl+Enter가 탐색기에서 위치를 연다", () => ExplorerShows(root), 10000);
+        CloseTestExplorers();
+
+        string dir = Path.Combine(root, stem + "dir");
+        string inner = Path.Combine(dir, "inner");
+        Directory.CreateDirectory(inner);
+        MakeShortcut(Path.Combine(dir, "link.lnk"), root);
+        FocusTarget();
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText(stem + "dir");
+        Until(() => Top(1).SequenceEqual(new[] { stem + "dir" }), 8000);
+        Press(Keys.Enter);
+        Check("파일 검색에서 폴더에 Enter를 누르면 안을 보여준다", () => IsOpen() && Mode() == "Folders" && Location() == dir && QueryText() == "" && Top(5).SequenceEqual(new[] { "inner", "link.lnk" }));
+        Check("이때 탐색기는 열리지 않는다", () => TestExplorers().Count == 0);
+        Press(Keys.Down);
+        Press(Keys.Enter);
+        Check("폴더 바로가기에서 Enter를 누르면 그 폴더로 들어간다", () => IsOpen() && Location() == root);
+        Thread.Sleep(1000);
+        Check("바로가기도 탐색기를 열지 않는다", () => TestExplorers().Count == 0);
+        Press(Keys.Escape);
+        FocusTarget();
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText(stem + "dir");
+        Until(() => Top(1).SequenceEqual(new[] { stem + "dir" }), 5000);
+        Ctrl(Keys.Enter);
+        Check("파일 검색에서 폴더에 Ctrl+Enter를 누르면 탐색기로 연다", () => ExplorerShows(dir), 10000);
+        CloseTestExplorers();
+    }
+
+    static void Wheel()
+    {
+        string dir = Path.Combine(root, "wheel");
+        Directory.CreateDirectory(dir);
+        for (int i = 0; i < 30; i++) File.WriteAllText(Path.Combine(dir, "w" + i.ToString("00") + ".txt"), "");
+        string stem = Path.GetFileName(root).Replace("trove-e2e-", "tvfile") + "dir";
+        FocusTarget();
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText(stem);
+        Until(() => Top(1).SequenceEqual(new[] { stem }), 8000);
+        Press(Keys.Enter);
+        Until(() => Mode() == "Folders" && QueryText() == "", 3000);
+        Press(Keys.Back);
+        Until(() => Location() == root, 3000);
+        TypeText("^wheel$");
+        Until(() => Top(2).SequenceEqual(new[] { "wheel" }), 3000);
+        Press(Keys.Enter);
+        Until(() => Location() == dir && Selected() == "w00.txt", 3000);
+        System.Windows.Rect list = ById("Results").Current.BoundingRectangle;
+        SetCursorPos((int)(list.X + list.Width / 2), (int)(list.Y + list.Height / 2));
+        Scroll(-120);
+        Check("휠을 한 칸 내리면 선택이 한 줄 내려간다", () => Selected() == "w01.txt");
+        for (int i = 0; i < 19; i++) Scroll(-120);
+        Check("계속 내리면 선택과 목록이 함께 내려간다", () => Selected() == "w20.txt" && RowVisible("w20.txt") && !RowVisible("w00.txt"));
+        Scroll(-60);
+        Scroll(-60);
+        Check("잘게 나뉜 휠은 모아서 한 줄로 센다", () => Selected() == "w21.txt");
+        for (int i = 0; i < 25; i++) Scroll(120);
+        Check("휠을 올리면 맨 위에서 멈춘다", () => Selected() == "w00.txt" && RowVisible("w00.txt"));
+        Press(Keys.Escape);
+    }
+
+    static bool RowVisible(string name)
+    {
+        AutomationElement list = ById("Results");
+        AutomationElement row = list.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.NameProperty, name));
+        return row != null && !row.Current.IsOffscreen && list.Current.BoundingRectangle.Contains(row.Current.BoundingRectangle);
+    }
+
+    static void MakeShortcut(string path, string target)
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+        dynamic link = shell.CreateShortcut(path);
+        link.TargetPath = target;
+        link.Save();
+    }
+
+    static void Folders()
+    {
+        string stem = Path.GetFileName(root).Replace("trove-e2e-", "tvdir");
+        string dir = Path.Combine(root, stem);
+        string inner = Path.Combine(dir, "inner");
+        Directory.CreateDirectory(inner);
+        File.WriteAllText(Path.Combine(dir, "note.txt"), "x");
+        Process.Start("explorer.exe", "\"" + dir + "\"");
+        if (!Until(() => ExplorerShows(dir), 10000)) throw new Exception("탐색기가 열리지 않았다");
+        Thread.Sleep(2500);
+        CloseTestExplorers();
+        FocusTarget();
+        Win(Keys.Z);
+        Until(IsOpen, 3000);
+        Shot("folders");
+        TypeText(stem);
+        Check("탐색기에서 들어간 폴더가 목록에 있다", () => Top(1).SequenceEqual(new[] { stem }), 4000);
+        Press(Keys.Enter);
+        Check("Enter로 폴더 안에 들어간다", () => IsOpen() && Location() == dir && Top(5).SequenceEqual(new[] { "inner", "note.txt" }));
+        Check("들어가면 검색어가 비워진다", () => QueryText() == "");
+        Shot("folders-browse");
+        Ctrl(Keys.L);
+        Check("Ctrl+L이 하위 폴더로 들어간다", () => Location() == inner);
+        Ctrl(Keys.H);
+        Check("Ctrl+H가 상위 폴더로 간다", () => Location() == dir);
+        Press(Keys.Back);
+        Check("빈 검색어에서 Backspace가 상위 폴더로 간다", () => Location() == root);
+        TypeText(stem);
+        Until(() => Top(1).SequenceEqual(new[] { stem }), 3000);
+        Press(Keys.Enter);
+        Until(() => Location() == dir && Selected() == "inner", 3000);
+        Ctrl(Keys.Enter);
+        Check("Ctrl+Enter가 폴더를 탐색기로 연다", () => ExplorerShows(inner), 10000);
+        Check("탐색기로 열면 창이 닫힌다", () => !IsOpen());
+        Check("연 탐색기가 앞에 온다", () => TestExplorers().Any(e => (int)e.Value.HWND == GetForegroundWindow().ToInt32()));
+        CloseTestExplorers();
+    }
+
+    static void ImagesAndPrivate()
+    {
+        using (var red = new Bitmap(64, 48))
+        {
+            using (Graphics g = Graphics.FromImage(red)) g.Clear(Color.Red);
+            Clipboard.SetDataObject(red, true, 20, 50);
+        }
+        Thread.Sleep(600);
+        Copy("trove-e2e after image");
+        var secret = new DataObject();
+        secret.SetData(DataFormats.UnicodeText, "trove-e2e private");
+        secret.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[4]));
+        secret.SetData("Clipboard Viewer Ignore", new MemoryStream(new byte[4]));
+        Clipboard.SetDataObject(secret, true, 20, 50);
+        Thread.Sleep(600);
+        FocusTarget();
+        Win(Keys.V);
+        Check("비공개로 표시한 복사는 기록하지 않는다", () => Top(2).SequenceEqual(new[] { "trove-e2e after image", "이미지 64×48" }));
+        Shot("clipboard-image");
+        Press(Keys.Down);
+        Until(() => Selected() == "이미지 64×48", 2000);
+        Ctrl(Keys.Enter);
+        Check("이미지를 다시 클립보드에 올린다", () =>
+        {
+            using (var image = Clipboard.GetImage() as Bitmap)
+                return image != null && image.Width == 64 && image.Height == 48 && image.GetPixel(10, 10).ToArgb() == Color.Red.ToArgb();
+        });
+        FocusTarget();
+        Win(Keys.V);
+        Until(() => Top(2).Count == 2 && Top(2)[1] == "trove-e2e after image", 3000);
+        System.Windows.Rect row = ById("Results").FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem))[1].Current.BoundingRectangle;
+        Click(new Point((int)(row.X + row.Width / 2), (int)(row.Y + row.Height / 2)));
+        Check("행을 클릭하면 붙여넣는다", () => !IsOpen() && TargetText() == "trove-e2e after image");
+    }
+
+    // ---- 화면 읽기 ----
+
+    static AutomationElement Window()
+    {
+        return AutomationElement.RootElement.FindFirst(TreeScope.Children, new AndCondition(
+            new PropertyCondition(AutomationElement.ProcessIdProperty, app.Id),
+            new PropertyCondition(AutomationElement.NameProperty, "Trove")));
+    }
+
+    static bool IsOpen()
+    {
+        AutomationElement w = Window();
+        return w != null && !w.Current.IsOffscreen;
+    }
+
+    static AutomationElement ById(string id)
+    {
+        AutomationElement w = Window();
+        if (w == null) throw new ElementNotAvailableException("창이 없다");
+        AutomationElement e = w.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+        if (e == null) throw new ElementNotAvailableException(id + "가 없다");
+        return e;
+    }
+
+    static AutomationElement Query() { return ById("Query"); }
+    static string QueryText() { return ((ValuePattern)Query().GetCurrentPattern(ValuePattern.Pattern)).Current.Value; }
+    static string Location() { return ById("Location").Current.Name; }
+
+    static string Mode()
+    {
+        return new[] { "Clipboard", "Files", "Folders" }.FirstOrDefault(m =>
+            ((SelectionItemPattern)ById("Tab." + m).GetCurrentPattern(SelectionItemPattern.Pattern)).Current.IsSelected);
+    }
+
+    static List<string> Top(int count)
+    {
+        return ById("Results").FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem))
+            .Cast<AutomationElement>().Take(count).Select(e => e.Current.Name).ToList();
+    }
+
+    static string Selected()
+    {
+        AutomationElement[] s = ((SelectionPattern)ById("Results").GetCurrentPattern(SelectionPattern.Pattern)).Current.GetSelection();
+        return s.Length == 1 ? s[0].Current.Name : null;
+    }
+
+    static void Shot(string name)
+    {
+        Thread.Sleep(350);
+        AutomationElement w = Window();
+        if (w == null) return;
+        System.Windows.Rect r = w.Current.BoundingRectangle;
+        if (r.IsEmpty) return;
+        using (var bmp = new Bitmap((int)r.Width, (int)r.Height))
+        {
+            using (Graphics g = Graphics.FromImage(bmp)) g.CopyFromScreen((int)r.X, (int)r.Y, 0, 0, bmp.Size);
+            bmp.Save(Path.Combine(shots, name + ".png"));
+        }
+    }
+
+    // ---- 탐색기: 이 테스트의 임시 폴더를 보여주는 창만 다룬다 ----
+
+    static List<KeyValuePair<string, dynamic>> TestExplorers()
+    {
+        var found = new List<KeyValuePair<string, dynamic>>();
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+        dynamic windows = shell.Windows();
+        for (int i = 0; i < windows.Count; i++)
+        {
+            try
+            {
+                dynamic w = windows.Item(i);
+                if (w == null) continue;
+                string url = w.LocationURL;
+                if (string.IsNullOrEmpty(url)) continue;
+                string path = new Uri(url).LocalPath;
+                if (path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) found.Add(new KeyValuePair<string, dynamic>(path, w));
+            }
+            catch (COMException) { }
+        }
+        return found;
+    }
+
+    static bool ExplorerShows(string path) { return TestExplorers().Any(e => string.Equals(e.Key, path, StringComparison.OrdinalIgnoreCase)); }
+
+    static void CloseTestExplorers()
+    {
+        foreach (KeyValuePair<string, dynamic> e in TestExplorers())
+            try { e.Value.Quit(); } catch (COMException) { }
+    }
+
+    // ---- 클립보드와 대상 창 ----
+
+    static IDataObject CopyClipboard()
+    {
+        IDataObject live = Clipboard.GetDataObject();
+        if (live == null) return null;
+        var copy = new DataObject();
+        bool any = false;
+        foreach (string f in new[] { DataFormats.UnicodeText, DataFormats.Html, DataFormats.Rtf, DataFormats.FileDrop, DataFormats.Bitmap })
+        {
+            object data = live.GetDataPresent(f) ? live.GetData(f) : null;
+            if (data != null) { copy.SetData(f, data); any = true; }
+        }
+        return any ? copy : null;
+    }
+
+    static void Copy(string text) { Clipboard.SetDataObject(text, true, 20, 50); Thread.Sleep(400); }
+    static string TargetText() { return (string)target.Invoke((Func<string>)(() => target.Box.Text)); }
+    static void SetTargetText(string text) { target.Invoke((Action)(() => target.Box.Text = text)); }
+
+    static void FocusTarget()
+    {
+        SetTargetText("");
+        Click(target.ClickPoint);
+        if (!Until(() => GetForegroundWindow() == target.WindowHandle, 3000)) throw new Exception("대상 창에 포커스를 주지 못했다");
+    }
+
+    static int ForegroundPid() { int pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
+
+    // ---- 실행 도우미 ----
+
+    static void Run(string name, Action scenario)
+    {
+        Console.WriteLine("[" + name + "]");
+        try { scenario(); }
+        catch (HumanInputException) { throw; }
+        catch (Exception e) { failed++; Console.WriteLine("  FAIL 시나리오 중단: " + e.Message); }
+    }
+
+    static void Check(string what, Func<bool> condition, int timeout = 3000)
+    {
+        if (Until(condition, timeout)) { passed++; Console.WriteLine("  ok   " + what); return; }
+        failed++;
+        string state;
+        try { state = IsOpen() ? "mode=" + Mode() + " query='" + QueryText() + "' selected='" + Selected() + "' top=[" + string.Join(" | ", Top(4)) + "]" : "창 닫힘, target='" + TargetText() + "'"; }
+        catch (Exception e) { state = e.Message; }
+        Console.WriteLine("  FAIL " + what + "  (" + state + ")");
+    }
+
+    static bool Until(Func<bool> condition, int timeout)
+    {
+        Stopwatch sw = Stopwatch.StartNew();
+        do
+        {
+            if (humanInput) throw new HumanInputException();
+            try { if (condition()) return true; }
+            catch (ElementNotAvailableException) { }
+            catch (InvalidOperationException) { }
+            catch (ExternalException) { }
+            Thread.Sleep(40);
+        } while (sw.ElapsedMilliseconds < timeout);
+        return false;
+    }
+
+    static bool WaitForIdle(int seconds, int limit)
+    {
+        for (int i = 0; i < limit; i++)
+        {
+            var info = new LASTINPUTINFO { cbSize = 8 };
+            GetLastInputInfo(ref info);
+            if ((uint)Environment.TickCount - info.dwTime >= seconds * 1000) return true;
+            Thread.Sleep(1000);
+        }
+        return false;
+    }
+
+    // ---- 입력 ----
+
+    static void Win(Keys k) { Chord(Keys.LWin, k); }
+    static void Ctrl(Keys k) { Chord(Keys.ControlKey, k); }
+    static void Shift(Keys k) { Chord(Keys.ShiftKey, k); }
+    static void Chord(Keys modifier, Keys k) { Key(modifier, true); Key(k, true); Key(k, false); Key(modifier, false); Thread.Sleep(150); }
+    static void Press(Keys k) { Key(k, true); Key(k, false); Thread.Sleep(80); }
+
+    static void ReleaseModifiers()
+    {
+        foreach (Keys k in new[] { Keys.LWin, Keys.ControlKey, Keys.ShiftKey })
+            if (GetAsyncKeyState((int)k) < 0) SendKey(k, false);
+    }
+
+    static void Key(Keys k, bool down)
+    {
+        if (humanInput) throw new HumanInputException();
+        SendKey(k, down);
+        Thread.Sleep(20);
+    }
+
+    static void SendKey(Keys k, bool down)
+    {
+        bool extended = k == Keys.LWin || k == Keys.Up || k == Keys.Down;
+        var input = new INPUT { type = 1 };
+        input.u.ki = new KEYBDINPUT { wVk = (ushort)k, wScan = (ushort)MapVirtualKey((uint)k, 0), dwFlags = (extended ? 1u : 0u) | (down ? 0u : 2u) };
+        SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    static void TypeText(string text)
+    {
+        foreach (char c in text)
+        {
+            if (humanInput) throw new HumanInputException();
+            var down = new INPUT { type = 1 };
+            down.u.ki = new KEYBDINPUT { wScan = c, dwFlags = 4 };
+            var up = down;
+            up.u.ki.dwFlags = 6;
+            SendInput(2, new[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
+            Thread.Sleep(25);
+        }
+    }
+
+    static void Click(Point p)
+    {
+        if (humanInput) throw new HumanInputException();
+        SetCursorPos(p.X, p.Y);
+        var down = new INPUT { type = 0 };
+        down.u.mi.dwFlags = 2;
+        var up = new INPUT { type = 0 };
+        up.u.mi.dwFlags = 4;
+        SendInput(2, new[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
+        Thread.Sleep(150);
+    }
+
+    static void Scroll(int delta)
+    {
+        if (humanInput) throw new HumanInputException();
+        var wheel = new INPUT { type = 0 };
+        wheel.u.mi.dwFlags = 0x800;
+        wheel.u.mi.mouseData = unchecked((uint)delta);
+        SendInput(1, new[] { wheel }, Marshal.SizeOf(typeof(INPUT)));
+        Thread.Sleep(50);
+    }
+
+    static HookProc keyboardProc, mouseProc;
+
+    static void StartHumanWatch()
+    {
+        var ready = new ManualResetEvent(false);
+        var t = new Thread(() =>
+        {
+            keyboardProc = (code, w, l) =>
+            {
+                if (code >= 0 && (Marshal.ReadInt32(l, 8) & 0x10) == 0) humanInput = true;
+                return CallNextHookEx(IntPtr.Zero, code, w, l);
+            };
+            // SetCursorPos로 옮긴 이동은 주입 표시가 없을 수 있어 버튼과 휠만 사람 입력으로 본다.
+            mouseProc = (code, w, l) =>
+            {
+                if (code >= 0 && (int)w != 0x200 && (Marshal.ReadInt32(l, 12) & 1) == 0) humanInput = true;
+                return CallNextHookEx(IntPtr.Zero, code, w, l);
+            };
+            SetWindowsHookEx(13, keyboardProc, GetModuleHandle(null), 0);
+            SetWindowsHookEx(14, mouseProc, GetModuleHandle(null), 0);
+            ready.Set();
+            Application.Run();
+        });
+        t.IsBackground = true;
+        t.Start();
+        ready.WaitOne();
+    }
+
+    sealed class HumanInputException : Exception { }
+
+    sealed class TargetForm : Form
+    {
+        public readonly TextBox Box = new TextBox { Multiline = true, Dock = DockStyle.Fill };
+        public IntPtr WindowHandle;
+        public Point ClickPoint;
+
+        public TargetForm()
+        {
+            Text = "Trove E2E 테스트 중";
+            StartPosition = FormStartPosition.Manual;
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            Bounds = new Rectangle(area.Left + 10, area.Bottom - 170, 420, 160);
+            TopMost = true;
+            Controls.Add(Box);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            WindowHandle = Handle;
+            ClickPoint = PointToScreen(new Point(60, 60));
+        }
+    }
+
+    delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
+    struct LASTINPUTINFO { public int cbSize; public uint dwTime; }
+    [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion u; }
+    [DllImport("user32")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    [DllImport("user32")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32")] static extern uint MapVirtualKey(uint code, uint type);
+    [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+    [DllImport("user32")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+    [DllImport("user32")] static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
+    [DllImport("user32")] static extern IntPtr CallNextHookEx(IntPtr h, int code, IntPtr w, IntPtr l);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+}

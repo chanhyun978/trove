@@ -1,0 +1,27 @@
+# 개발 가이드
+
+Windows에 들어 있는 .NET Framework 컴파일러를 쓰므로 SDK가 필요 없다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1 -Test
+```
+
+`-Test`를 빼면 `dist\Trove.exe`만 만든다.
+
+실제 창에 키와 마우스를 보내는 검증은 따로 돌린다. 실행 중인 Trove를 먼저 종료한다. PC가 20초 동안 쉬면 시작하고, 사람이 키나 마우스 버튼을 누르면 멈춘다. 테스트 문구가 Ditto와 Windows 클립보드 기록에 남는다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests\e2e\build-e2e.ps1
+dist\e2e.exe dist\Trove.exe
+```
+
+구조와 설계 결정은 [design.md](design.md)에 있다.
+
+## 배포
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1 -Test
+powershell -ExecutionPolicy Bypass -File packaging\package.ps1
+```
+
+`dist\Trove.zip`이 생긴다. GitHub Releases에 올린다. `packaging`의 스크립트는 zip에 함께 들어간다.
