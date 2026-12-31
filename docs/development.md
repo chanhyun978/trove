@@ -15,6 +15,12 @@ powershell -ExecutionPolicy Bypass -File tests\e2e\build-e2e.ps1
 dist\e2e.exe dist\Trove.exe
 ```
 
+화면 모양은 창을 띄우지 않고 지어낸 데이터로 그려 볼 수 있다. `docs/images`의 그림도 이렇게 만든다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests\ui\snapshot.ps1
+```
+
 구조와 설계 결정은 [design.md](design.md)에 있다.
 
 ## 배포

@@ -13,7 +13,8 @@ namespace Trove
         const int PreviewLength = 200;
         const int CaptureWaitMs = 300;
         const int PictureWidth = 320, PictureHeight = 128;
-        const int MaxCachedPictures = 2 * ClipHistory.MaxImages;
+        const int MaxCachedPictures = 40;
+        const int MaxPreviewLength = 1500;
         const string TextGlyph = "\uE8E4";
 
         readonly ClipHistory history;
@@ -90,8 +91,31 @@ namespace Trove
                     break;
             }
             row.Meta = Format.Ago(clip.LastUsedUtc, now);
+            row.LoadPreview = () => PreviewOf(clip);
             row.Item = clip;
             return row;
+        }
+
+        static Preview PreviewOf(Clip clip)
+        {
+            int lines = clip.Text.Count(c => c == '\n') + 1;
+            switch (clip.Kind)
+            {
+                case ClipKind.Image: return new Preview { Info = clip.Text };
+                case ClipKind.Files: return new Preview { Text = Head(clip.Text), Info = "파일 " + Format.Count(lines) + "개" };
+                default: return new Preview { Text = Head(clip.Text), Info = Format.Count(clip.Text.Length) + "자 · " + Format.Count(lines) + "줄" };
+            }
+        }
+
+        static string Head(string text)
+        {
+            return text.Length <= MaxPreviewLength ? text : text.Substring(0, MaxPreviewLength) + "…";
+        }
+
+        /// <summary>다시 만들 수 있는 썸네일을 버린다.</summary>
+        public void ReleasePictures()
+        {
+            pictures.Clear();
         }
 
         ImageSource LoadPicture(long id)

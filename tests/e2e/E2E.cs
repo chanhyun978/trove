@@ -55,6 +55,7 @@ static class E2E
             Run("폴더", Folders);
             Run("마우스 휠", Wheel);
             Run("이미지와 비공개 복사", ImagesAndPrivate);
+            Run("메모리", Memory);
             Check("오류 로그가 없다", () => !File.Exists(Path.Combine(root, "data", "trove.log")));
         }
         catch (HumanInputException) { Console.WriteLine("ABORTED: 사용자 입력이 감지되어 멈췄다."); failed++; }
@@ -240,6 +241,8 @@ static class E2E
         Check("폴더 바로가기에서 Enter를 누르면 그 폴더로 들어간다", () => IsOpen() && Location() == root);
         Thread.Sleep(1000);
         Check("바로가기도 탐색기를 열지 않는다", () => TestExplorers().Count == 0);
+        Shift(Keys.Tab);
+        Check("파일 탭으로 돌아오면 검색어가 되살아난다", () => Mode() == "Files" && QueryText() == stem + "dir");
         Press(Keys.Escape);
         FocusTarget();
         Win(Keys.F);
@@ -272,6 +275,7 @@ static class E2E
         Until(() => Location() == dir && Selected() == "w00.txt", 3000);
         System.Windows.Rect list = ById("Results").Current.BoundingRectangle;
         SetCursorPos((int)(list.X + list.Width / 2), (int)(list.Y + list.Height / 2));
+        Thread.Sleep(200);
         Scroll(-120);
         Check("휠을 한 칸 내리면 선택이 한 줄 내려간다", () => Selected() == "w01.txt");
         for (int i = 0; i < 19; i++) Scroll(-120);
@@ -281,7 +285,28 @@ static class E2E
         Check("잘게 나뉜 휠은 모아서 한 줄로 센다", () => Selected() == "w21.txt");
         for (int i = 0; i < 25; i++) Scroll(120);
         Check("휠을 올리면 맨 위에서 멈춘다", () => Selected() == "w00.txt" && RowVisible("w00.txt"));
+        SetCursorPos((int)(list.X + list.Width / 2), (int)(list.Y + list.Height / 2) + 4);
+        Check("마우스를 움직이면 그 행을 고른다", () => Selected() != "w00.txt");
+        int under = int.Parse(Selected().Substring(1, 2));
+        Scroll(-120);
+        Check("휠은 고른 행에서 이어서 움직인다", () => Selected() == "w" + (under + 1).ToString("00") + ".txt");
         Press(Keys.Escape);
+        Until(() => !IsOpen(), 2000);
+        Win(Keys.V);
+        Until(() => IsOpen() && Top(3).Count == 3, 3000);
+        Check("멈춘 커서 아래에 창이 떠도 첫 행을 고른다", () => Selected() == Top(1)[0]);
+        Scroll(-120);
+        Check("창이 뜬 직후의 첫 휠도 선택을 옮긴다", () => Selected() == Top(2)[1]);
+        Press(Keys.Escape);
+    }
+
+    static void Memory()
+    {
+        Thread.Sleep(6000);
+        app.Refresh();
+        long megabytes = app.PrivateMemorySize64 >> 20;
+        Console.WriteLine("  창을 닫고 6초 뒤 전용 메모리 " + megabytes + "MB");
+        Check("쉬는 동안 전용 메모리가 130MB보다 작다", () => megabytes < 130);
     }
 
     static bool RowVisible(string name)
@@ -358,6 +383,7 @@ static class E2E
         Shot("clipboard-image");
         Press(Keys.Down);
         Until(() => Selected() == "이미지 64×48", 2000);
+        Check("미리보기에 고른 항목이 보인다", () => ById("PreviewInfo").Current.Name == "이미지 64×48");
         Ctrl(Keys.Enter);
         Check("이미지를 다시 클립보드에 올린다", () =>
         {

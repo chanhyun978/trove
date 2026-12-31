@@ -18,7 +18,6 @@ namespace Trove
             { "Muted",     "#FF5D6B69", "#FF98A6A4" },
             { "Accent",    "#FF0B756C", "#FF5BCFC1" },
             { "Selected",  "#FFDDEEEC", "#FF263F3D" },
-            { "Hover",     "#FFF0F4F4", "#FF252B2C" },
             { "Warning",   "#FFB3261E", "#FFFF9C8F" },
             { "Thumb",     "#FFC3CDCB", "#FF4C5756" },
         };

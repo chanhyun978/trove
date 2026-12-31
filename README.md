@@ -10,6 +10,8 @@
 
 어느 것으로 열어도 **Tab**으로 나머지 기능에 갈 수 있다.
 
+![클립보드 기록과 미리보기](docs/images/clipboard.png)
+
 ## 설치
 
 1. [Releases](https://github.com/chanhyun978/trove/releases/latest)에서 `Trove.zip`을 받아 압축을 모두 푼다.

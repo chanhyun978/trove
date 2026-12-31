@@ -54,7 +54,9 @@ namespace Trove
         readonly Window window;
         readonly TextBox query;
         readonly ListBox results;
-        readonly TextBlock placeholder, location, status, hints, empty;
+        readonly TextBlock placeholder, location, status, hints, empty, previewText, previewInfo;
+        readonly FrameworkElement preview;
+        readonly Image previewPicture;
         readonly ModeTab[] tabs;
         readonly Action<Exception> failed;
         readonly double width, height;
@@ -72,10 +74,15 @@ namespace Trove
         bool settingQuery;
         bool enterHeld;
         int wheelRemainder;
+        Point? mouseAt;
+        // 결과에서 폴더로 들어가며 떠난 탭과 검색어. 그 탭으로 돌아오면 되살린다.
+        ModeTab leftTab;
+        string leftQuery;
         Key imePending = Key.None;
 
         /// <summary>붙여넣을 창이 앞에 오지 않아 클립보드에만 올렸다.</summary>
         public event Action PasteFailed;
+        public event Action Closed;
 
         public Popup(IList<IMode> modes, IList<string> shortcuts, Action<Exception> failed)
         {
@@ -91,6 +98,11 @@ namespace Trove
             status = (TextBlock)window.FindName("Status");
             hints = (TextBlock)window.FindName("Hints");
             empty = (TextBlock)window.FindName("Empty");
+            preview = (FrameworkElement)window.FindName("Preview");
+            previewText = (TextBlock)window.FindName("PreviewText");
+            previewInfo = (TextBlock)window.FindName("PreviewInfo");
+            previewPicture = (Image)window.FindName("PreviewPicture");
+            results.SelectionChanged += (s, e) => ShowPreview(SelectedRow);
 
             tabs = modes.Select((m, i) => new ModeTab(m, shortcuts[i], SwitchTo)).ToArray();
             ((ItemsControl)window.FindName("Tabs")).ItemsSource = tabs;
@@ -98,6 +110,7 @@ namespace Trove
             var container = new Style(typeof(ListBoxItem), results.ItemContainerStyle);
             container.Setters.Add(new EventSetter(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(OnRowPressed)));
             container.Setters.Add(new EventSetter(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(OnRowReleased)));
+            container.Setters.Add(new EventSetter(UIElement.MouseMoveEvent, new MouseEventHandler(OnRowMouseMove)));
             results.ItemContainerStyle = container;
 
             query.TextChanged += (s, e) =>
@@ -139,6 +152,9 @@ namespace Trove
 
             isOpen = true;
             enterHeld = false;
+            mouseAt = null;
+            wheelRemainder = 0;
+            leftTab = null;
             SetQuery("");
             Select(tab);
 
@@ -159,6 +175,7 @@ namespace Trove
             if (restoreForeground && Foreground.Current == handle) Foreground.Restore(previousForeground);
             window.Hide();
             results.ItemsSource = null;
+            if (Closed != null) Closed();
         }
 
         void SwitchTo(ModeTab tab)
@@ -170,6 +187,11 @@ namespace Trove
         {
             session++;
             current = tab;
+            if (tab == leftTab)
+            {
+                SetQuery(leftQuery);
+                leftTab = null;
+            }
             foreach (var t in tabs) t.IsSelected = t == tab;
             placeholder.Text = tab.Title + " 검색";
             TextRuns.SetKeyHints(hints, tab.Mode.Hint);
@@ -181,6 +203,7 @@ namespace Trove
         {
             settingQuery = true;
             query.Text = text;
+            query.CaretIndex = text.Length;
             settingQuery = false;
         }
 
@@ -221,6 +244,15 @@ namespace Trove
             location.Visibility = page.Location == null ? Visibility.Collapsed : Visibility.Visible;
             SetStatus(page.Notice ?? page.Status, page.Notice != null);
             MoveTo(selected);
+        }
+
+        void ShowPreview(Row row)
+        {
+            var content = row == null || row.LoadPreview == null ? null : row.LoadPreview();
+            preview.Visibility = content == null ? Visibility.Collapsed : Visibility.Visible;
+            previewText.Text = content == null ? "" : content.Text;
+            previewInfo.Text = content == null ? "" : content.Info;
+            previewPicture.DataContext = content == null ? null : row;
         }
 
         void SetStatus(string text, bool warning)
@@ -294,6 +326,8 @@ namespace Trove
                     MovePage(outcome.Direction);
                     break;
                 case OutcomeKind.SwitchMode:
+                    leftTab = current;
+                    leftQuery = query.Text;
                     SetQuery("");
                     tabs[(int)outcome.Mode].IsSelected = true;
                     break;
@@ -405,6 +439,16 @@ namespace Trove
             if (rows == 0) return;
             wheelRemainder -= rows * Mouse.MouseWheelDeltaForOneLine;
             Moving(-rows)();
+        }
+
+        /// <summary>마우스를 움직이면 그 행을 고른다. 하이라이트가 둘로 갈리지 않는다.</summary>
+        void OnRowMouseMove(object sender, MouseEventArgs e)
+        {
+            // 창이 커서 아래에 뜨거나 목록이 스크롤될 때도 WPF가 이 이벤트를 만든다. 실제로 움직였을 때만 따른다.
+            var at = e.GetPosition(window);
+            bool moved = mouseAt.HasValue && mouseAt.Value != at;
+            mouseAt = at;
+            if (moved) results.SelectedItem = ((ListBoxItem)sender).DataContext;
         }
 
         void OnRowPressed(object sender, MouseButtonEventArgs e)

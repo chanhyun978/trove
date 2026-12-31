@@ -54,7 +54,9 @@ interface IMode {
 - 같은 단축키를 다시 누르면 닫는다. 다른 단축키를 누르면 그 모드로 바뀐다.
 - Tab은 다음 모드, Shift+Tab은 이전 모드다. 검색어는 유지한다.
 - 창이 비활성화되면(창 밖 클릭, 다른 창으로 전환) 닫는다. Esc도 닫는다.
-- ↑/↓와 Ctrl+K/Ctrl+J는 한 줄, PageUp/PageDown은 한 페이지 이동한다. Ctrl+H/Ctrl+L은 `Step`이다. ←/→는 검색어가 비어 있을 때 `Step`이고, 아니면 커서를 옮긴다. 마우스 휠은 한 칸에 한 줄씩 선택을 옮긴다. 마우스 클릭은 Enter와 같다.
+- ↑/↓와 Ctrl+K/Ctrl+J는 한 줄, PageUp/PageDown은 한 페이지 이동한다. Ctrl+H/Ctrl+L은 `Step`이다. ←/→는 검색어가 비어 있을 때 `Step`이고, 아니면 커서를 옮긴다. 마우스 휠은 한 칸에 한 줄씩 선택을 옮기고, 마우스를 움직이면 가리킨 행을 고른다. 하이라이트는 항상 하나다. 마우스 클릭은 Enter와 같다.
+- 결과에서 폴더로 들어가 모드가 바뀌면 떠난 검색어를 기억했다가 그 모드로 돌아올 때 되살린다.
+- `Row.LoadPreview`가 있는 행을 고르면 오른쪽에 미리보기를 보여준다. 지금은 클립보드만 쓴다.
 - 검색은 UI 스레드 밖에서 돌고, 늦게 도착한 이전 검색 결과는 버린다. 이동과 실행 키는 누른 순서대로, 진행 중인 검색이 끝난 뒤 처리하므로 빨리 치고 Enter를 눌러도 이전 결과를 열지 않는다. 맞은 글자는 강조한다.
 
 ### 클립보드 (Win+V)
@@ -93,6 +95,13 @@ interface IMode {
 - 트레이 메뉴: 세 모드 열기, 기록 일시 중지, Windows 시작 시 실행(기본 꺼짐), 종료.
 - 처리하지 못한 예외는 데이터 폴더의 `trove.log`에 남긴다.
 
+### 메모리
+
+- 소프트웨어 렌더링을 쓴다. 하드웨어 렌더링은 그래픽 드라이버의 버퍼와 스레드 때문에 전용 메모리를 30MB쯤 더 쓴다.
+- 창을 닫거나 이미지·큰 글을 복사하고 3초 동안 조용하면 `MemoryTrimmer`가 썸네일 캐시를 버리고 큰 객체 힙까지 정리한다.
+- 측정(Intel 내장 그래픽, 켠 뒤 12초, 빈 기록): 121MB에서 88MB. 빈 WPF 창과 트레이 아이콘만 있는 프로그램이 79MB라 WPF를 쓰는 한 더 줄일 폭은 작다.
+- 작업 집합을 강제로 비우지 않는다. 작업 관리자 숫자만 줄고 다음에 열 때 느려진다.
+
 ## UI 자동화 이름
 
-창 제목 `Trove`. AutomationId: 검색창 `Query`, 목록 `Results`, 상태 줄 `Status`, 현재 경로 `Location`, 탭 `Tab.Clipboard`, `Tab.Files`, `Tab.Folders`(선택 여부는 SelectionItem 패턴). 목록 항목의 Name은 행 제목이다.
+창 제목 `Trove`. AutomationId: 검색창 `Query`, 목록 `Results`, 상태 줄 `Status`, 현재 경로 `Location`, 미리보기 `PreviewText`·`PreviewInfo`, 탭 `Tab.Clipboard`, `Tab.Files`, `Tab.Folders`(선택 여부는 SelectionItem 패턴). 목록 항목의 Name은 행 제목이다.

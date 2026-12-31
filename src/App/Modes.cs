@@ -57,6 +57,12 @@ namespace Trove
         public string EmptyText = "맞는 항목이 없습니다";
     }
 
+    public sealed class Preview
+    {
+        public string Text = "";
+        public string Info = "";
+    }
+
     public sealed class Row
     {
         public MarkedText Title { get; set; }
@@ -67,10 +73,14 @@ namespace Trove
         public string Glyph { get; set; }
         public bool IsPicture { get; set; }
         public Func<ImageSource> LoadPicture { get; set; }
+        /// <summary>null이면 미리보기를 띄우지 않는다. 고른 행에서만 부른다.</summary>
+        public Func<Preview> LoadPreview { get; set; }
         public object Item { get; set; }
 
         /// <summary>화면에 보이는 행만, 비동기 바인딩으로 UI 스레드 밖에서 읽는다.</summary>
         public ImageSource Picture { get { return LoadPicture == null ? null : LoadPicture(); } }
+
+        public ImageSource PreviewPicture { get { return IsPicture ? Icon ?? Picture : null; } }
 
         public override string ToString() { return Title.Text; }
 

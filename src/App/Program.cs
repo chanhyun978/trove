@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace Trove
 {
@@ -14,12 +16,15 @@ namespace Trove
     {
         const string DataDirOption = "--data-dir";
         const string Name = "Trove";
+        const int LargeText = 100 * 1000;
         static readonly int[] HotkeyKeys = { 'V', 'F', 'Z' };
         static readonly TimeSpan ExitWait = TimeSpan.FromSeconds(3);
 
         [STAThread]
         static int Main(string[] args)
         {
+            // 하드웨어 렌더링은 그래픽 드라이버를 통째로 올려 메모리를 수십 MB 더 쓴다. 이 창에는 필요 없다.
+            RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             int option = Array.IndexOf(args, DataDirOption);
             bool custom = option >= 0 && option + 1 < args.Length;
             string dataDir = Path.GetFullPath(custom ? args[option + 1]
@@ -64,15 +69,23 @@ namespace Trove
             {
                 var history = new ClipHistory(db);
                 var ranking = new FolderRanking(db);
-                using (var clipboard = new ClipboardService((content, now) => history.Record(content, now), log.Write))
+                ClipboardMode clips = null;
+                using (var trimmer = new MemoryTrimmer(() => { if (clips != null) clips.ReleasePictures(); }))
+                using (var clipboard = new ClipboardService((content, now) =>
+                {
+                    history.Record(content, now);
+                    if (content.Kind == ClipKind.Image || content.Text.Length > LargeText) trimmer.Request();
+                }, log.Write))
                 using (new ExplorerTracker(ranking, log.Write))
                 {
                     // ModeId 순서이고 HotkeyKeys와 짝이 맞는다.
                     var folders = new FoldersMode(ranking);
-                    var modes = new IMode[] { new ClipboardMode(history, clipboard), new FilesMode(everything, folders), folders };
+                    var modes = new IMode[] { clips = new ClipboardMode(history, clipboard), new FilesMode(everything, folders), folders };
                     var shortcuts = HotkeyKeys.Select(k => "Win+" + (char)k).ToArray();
                     var popup = new Popup(modes, shortcuts, log.Write);
+                    popup.Closed += trimmer.Request;
                     popup.Prepare();
+                    trimmer.Request();
 
                     using (var tray = new Tray(modes, shortcuts, popup.Toggle, autostart, paused => clipboard.Paused = paused, app.Shutdown))
                     using (new KeyboardHook(HotkeyKeys, key => app.Dispatcher.BeginInvoke(new Action(() => popup.Toggle((ModeId)Array.IndexOf(HotkeyKeys, key))))))
