@@ -12,7 +12,7 @@ using System.Windows.Threading;
 namespace Trove
 {
     /// <summary>
-    /// 이미지만 테두리 없이 크게 띄운다. 휠로 크기를 바꾸고, 끌어서 옮기고, 클릭하면 닫는다.
+    /// 이미지만 그림자와 얇은 선을 둘러 크게 띄운다. 휠로 크기를 바꾸고, 끌어서 옮기고, 클릭하면 닫는다.
     /// 창은 작업 영역을 덮지만 투명해서, 이미지 밖은 뒤가 보이고 클릭도 뒤로 지나간다.
     /// 활성화되지 않는 창이라 키보드는 계속 주인 창이 받는다.
     /// </summary>
@@ -20,12 +20,13 @@ namespace Trove
     {
         const double ZoomStep = 1.2, MaxZoom = 16, MaxInitialZoom = 2;
         const double InitialShare = 0.8, KeepVisible = 60;
-        const double ClickSlack = 4;
+        const double ClickSlack = 4, CornerRadius = 8;
         static readonly TimeSpan SharpenAfter = TimeSpan.FromMilliseconds(150);
 
         readonly Window owner;
         readonly Canvas canvas = new Canvas { ClipToBounds = true };
         readonly Image image = new Image { Stretch = Stretch.Fill };
+        readonly Outline shadow = new Outline(DrawShadow), edge = new Outline(DrawEdge) { IsHitTestVisible = false };
         readonly MatrixTransform placement = new MatrixTransform();
         readonly DispatcherTimer sharpen;
         readonly Action<Exception> failed;
@@ -49,7 +50,9 @@ namespace Trove
             this.failed = failed;
             image.RenderTransform = placement;
             AutomationProperties.SetAutomationId(image, "FullPicture");
+            canvas.Children.Add(shadow);
             canvas.Children.Add(image);
+            canvas.Children.Add(edge);
 
             sharpen = new DispatcherTimer { Interval = SharpenAfter };
             sharpen.Tick += (s, e) => { sharpen.Stop(); RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality); };
@@ -133,6 +136,8 @@ namespace Trove
         {
             bitmap = null;
             image.Source = null;
+            shadow.Around(Rect.Empty);
+            edge.Around(Rect.Empty);
             adjusted = false;
         }
 
@@ -147,7 +152,7 @@ namespace Trove
 
         void Fit()
         {
-            double scale = VisualTreeHelper.GetDpi(window).DpiScaleX;
+            double scale = VisualTreeHelper.GetDpi(canvas).DpiScaleX;
             image.Width = bitmap.PixelWidth / scale;
             image.Height = bitmap.PixelHeight / scale;
             fitZoom = Math.Min(MaxInitialZoom, InitialShare * Math.Min(canvas.ActualWidth / image.Width, canvas.ActualHeight / image.Height));
@@ -180,6 +185,11 @@ namespace Trove
             sharpen.Stop();
             sharpen.Start();
             placement.Matrix = new Matrix(zoom, 0, 0, zoom, x, y);
+            // 변환 전 좌표로 자르므로 배율로 나눠야 모서리가 늘 같은 크기로 보인다.
+            image.Clip = new RectangleGeometry(new Rect(0, 0, image.Width, image.Height), CornerRadius / zoom, CornerRadius / zoom);
+            var bounds = new Rect(x, y, image.Width * zoom, image.Height * zoom);
+            shadow.Around(bounds);
+            edge.Around(bounds);
         }
 
         /// <summary>어디로 끌어도 다시 잡을 수 있게 일부는 화면 안에 남긴다.</summary>
@@ -187,6 +197,62 @@ namespace Trove
         {
             double visible = Math.Min(KeepVisible, size);
             return Math.Max(visible - size, Math.Min(area - visible, at));
+        }
+
+        // DropShadowEffect는 소프트웨어 렌더링에서 화면 크기의 흐림 효과를 매번 계산해 휠이 느려진다.
+        // 옅은 선을 점점 넓게 겹쳐 같은 모양을 만든다.
+        static void DrawShadow(DrawingContext g, Rect bounds, double pixel)
+        {
+            const int Layers = 36;
+            const double Spread = 40, Drop = 9, Inner = 12;
+            var brush = new SolidColorBrush(Color.FromArgb(2, 0, 0, 0));
+            brush.Freeze();
+            bounds.Offset(0, Drop);
+            for (int i = 1; i <= Layers; i++)
+            {
+                double outer = Spread * Math.Pow(i / (double)Layers, 1.9);
+                double middle = (outer - Inner) / 2;
+                DrawRing(g, brush, outer + Inner, bounds, middle);
+            }
+        }
+
+        // 어두운 선은 밝은 배경에서, 밝은 선은 어두운 배경에서 경계를 보여준다.
+        static void DrawEdge(DrawingContext g, Rect bounds, double pixel)
+        {
+            DrawRing(g, new SolidColorBrush(Color.FromArgb(110, 0, 0, 0)), pixel, bounds, pixel / 2);
+            DrawRing(g, new SolidColorBrush(Color.FromArgb(95, 255, 255, 255)), pixel, bounds, -pixel / 2);
+        }
+
+        static void DrawRing(DrawingContext g, Brush brush, double thickness, Rect bounds, double outset)
+        {
+            // 아주 작게 줄인 이미지에서 안쪽으로 뒤집히지 않게 한다.
+            outset = Math.Max(outset, -Math.Min(bounds.Width, bounds.Height) / 2);
+            bounds.Inflate(outset, outset);
+            double radius = Math.Max(0, CornerRadius + outset);
+            g.DrawRoundedRectangle(null, new Pen(brush, thickness), bounds, radius, radius);
+        }
+
+        /// <summary>이미지 둘레에 그리는 장식. 자리가 바뀔 때마다 다시 그린다.</summary>
+        sealed class Outline : FrameworkElement
+        {
+            readonly Action<DrawingContext, Rect, double> draw;
+            Rect bounds = Rect.Empty;
+
+            public Outline(Action<DrawingContext, Rect, double> draw)
+            {
+                this.draw = draw;
+            }
+
+            public void Around(Rect next)
+            {
+                bounds = next;
+                InvalidateVisual();
+            }
+
+            protected override void OnRender(DrawingContext g)
+            {
+                if (!bounds.IsEmpty) draw(g, bounds, 1 / VisualTreeHelper.GetDpi(this).DpiScaleX);
+            }
         }
 
         void OnPressed(object sender, MouseButtonEventArgs e)

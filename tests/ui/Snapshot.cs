@@ -48,6 +48,7 @@ namespace Trove
                 Render(Path.Combine(output, "files" + suffix), dark, ModeId.Files, "보고서", Files(), 1);
                 Render(Path.Combine(output, "folders" + suffix), dark, ModeId.Folders, "", Folders(), 0);
             }
+            RenderViewer(Path.Combine(output, "viewer.png"));
             ImageThread.Stop();
         }
 
@@ -145,6 +146,35 @@ namespace Trove
                 host.UpdateLayout();
                 Pump();
             }
+            Save(host, size, path);
+        }
+
+        /// <summary>크게 띄운 이미지를 밝은 배경과 어두운 배경에 걸쳐 그린다.</summary>
+        static void RenderViewer(string path)
+        {
+            var viewer = new ImageViewer(null, e => Console.Error.WriteLine(e));
+            var canvas = (Canvas)Field(viewer, "canvas").GetValue(viewer);
+            var halves = new LinearGradientBrush { EndPoint = new Point(1, 0) };
+            halves.GradientStops.Add(new GradientStop(Color.FromRgb(250, 250, 250), 0.5));
+            halves.GradientStops.Add(new GradientStop(Color.FromRgb(24, 26, 27), 0.5));
+            var host = new Border { Child = canvas, Background = halves };
+            var size = new Size(900, 580);
+            host.Measure(size);
+            host.Arrange(new Rect(size));
+            Field(viewer, "bitmap").SetValue(viewer, Picture());
+            ((Image)Field(viewer, "image").GetValue(viewer)).Source = Picture();
+            Call(viewer, "Fit");
+            host.UpdateLayout();
+            Save(host, size, path);
+        }
+
+        static FieldInfo Field(object target, string name)
+        {
+            return target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance);
+        }
+
+        static void Save(Visual host, Size size, string path)
+        {
             var bitmap = new RenderTargetBitmap((int)(size.Width * Scale), (int)(size.Height * Scale), 96 * Scale, 96 * Scale, PixelFormats.Pbgra32);
             bitmap.Render(host);
             var encoder = new PngBitmapEncoder();

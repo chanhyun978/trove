@@ -359,7 +359,9 @@ static class E2E
         Check("키보드는 Trove 창이 계속 받는다", () => ForegroundPid() == app.Id && Query().Current.HasKeyboardFocus);
         Thread.Sleep(300);
         System.Windows.Rect first = Picture();
-        Check("이미지가 테두리 없이 끝까지 그려진다", () => IsBlue(first.X + 3, first.Y + 3) && IsBlue(first.Right - 4, first.Bottom - 4));
+        double middle = first.Y + first.Height / 2, center = first.X + first.Width / 2;
+        Check("이미지가 네 변 끝까지 그려진다", () => IsBlue(first.X + 3, middle) && IsBlue(first.Right - 4, middle) && IsBlue(center, first.Y + 3) && IsBlue(center, first.Bottom - 4));
+        Check("모서리가 둥글다", () => !IsBlue(first.X + 1, first.Y + 1) && !IsBlue(first.Right - 2, first.Bottom - 2));
         Check("이미지 밖은 뒤의 창이 클릭을 받는다", () => PidAt(area.X + 5, area.Y + 5) != app.Id && PidAt((int)first.X + 20, (int)first.Y + 20) == app.Id);
 
         var at = new Point((int)(first.X + first.Width / 4), (int)(first.Y + first.Height / 3));
