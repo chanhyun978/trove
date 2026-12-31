@@ -102,6 +102,74 @@ namespace Trove.Tests
             });
         }
 
+        [Test]
+        public static void FrequentFolderBeatsSlightlyBetterMatch()
+        {
+            With((r, dir) =>
+            {
+                for (int i = 0; i < 20; i++) r.Visit(@"C:\dev\my-trove-app", Now);
+                r.Visit(@"C:\dev\trove", Now.AddDays(-30));
+                Check.Sequence(new[] { @"C:\dev\my-trove-app", @"C:\dev\trove" }, Paths(r, "trove"));
+            });
+        }
+
+        [Test]
+        public static void UnvisitedFoldersFollowFrequentOnes()
+        {
+            With((r, dir) =>
+            {
+                r.Visit(@"D:\old\t-r-o-v-e", Now.AddDays(-30));
+                r.Visit(@"C:\trove\src", Now);
+                var others = new[] { @"C:\a\b\c\trove", @"C:\trove", @"C:\trove\docs", @"C:\none", @"d:\OLD\T-R-O-V-E\", @"C:\trove\" };
+                var found = r.Search("trove", Now, others);
+                // 자주 가는 폴더, 이름이 맞는 다른 폴더(얕은 것부터), 상위 경로만 맞은 자주 가는 폴더 순이다.
+                Check.Sequence(new[] { @"D:\old\t-r-o-v-e", @"C:\trove", @"C:\a\b\c\trove", @"C:\trove\src" }, found.Select(f => f.Path));
+                Check.Sequence(new[] { true, false, false, true }, found.Select(f => f.IsVisited));
+                Check.Sequence(new[] { @"C:\trove\src", @"D:\old\t-r-o-v-e" }, r.Search("", Now, others).Select(f => f.Path));
+            });
+        }
+
+        [Test]
+        public static void EarlierWordsMayMatchParents()
+        {
+            With((r, dir) =>
+            {
+                var others = new[] { @"C:\work\trove", @"C:\home\trove", @"C:\work\trove\bin" };
+                Check.Sequence(new[] { @"C:\work\trove" }, r.Search("wrk trv", Now, others).Select(f => f.Path));
+                Check.Sequence(new[] { @"C:\home\trove" }, r.Search("trove !work", Now, others).Select(f => f.Path));
+                Check.Sequence(new[] { @"C:\work\trove" }, r.Search(@"work\tro !home", Now, new[] { @"C:\work\trove" }).Select(f => f.Path));
+            });
+        }
+
+        [Test]
+        public static void EverythingQueryCoversTheFuzzyQuery()
+        {
+            Check.Equal("folder: \"*t*r*v*\"", FuzzyQuery.Parse("trv").ToFolderWildcards(true));
+            Check.Equal("folder: \"*trv*\"", FuzzyQuery.Parse("trv").ToFolderWildcards(false));
+            Check.Equal("folder: path:\"*w*k*\" \"*문*서*\"", FuzzyQuery.Parse("wk 문서 !old").ToFolderWildcards(true));
+            Check.Equal("folder: \"*src*\"", FuzzyQuery.Parse("'src").ToFolderWildcards(true));
+            Check.Equal(null, FuzzyQuery.Parse("t").ToFolderWildcards(true));
+            Check.Equal(null, FuzzyQuery.Parse("!old").ToFolderWildcards(true));
+            Check.Equal(null, FuzzyQuery.Parse("a\"b").ToFolderWildcards(true));
+        }
+
+        [Test]
+        public static void InsideAFolderFrequentChildrenComeFirst()
+        {
+            With((r, dir) =>
+            {
+                string often = dir.File("my-docs"), rare = dir.File("docs");
+                Directory.CreateDirectory(often);
+                Directory.CreateDirectory(rare);
+                var browser = new FolderBrowser(r);
+                browser.Enter(dir.Path);
+                Check.Equal("docs", Names(browser.List("docs", Now, CancellationToken.None))[0]);
+                for (int i = 0; i < 5; i++) r.Visit(often, Now);
+                Check.Equal("my-docs", Names(browser.List("docs", Now, CancellationToken.None))[0]);
+                Check.Equal("docs", Names(browser.List("", Now, CancellationToken.None))[0]);
+            });
+        }
+
         static string[] Names(FolderView view) { return view.Entries.Select(e => Path.GetFileName(e.Path)).ToArray(); }
 
         [Test]

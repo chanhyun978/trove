@@ -13,7 +13,7 @@ Trove는 클립보드 기록(Win+V), 파일 검색(Win+F), 자주 가는 폴더(
 
 | 폴더 | 내용 | 의존 |
 | --- | --- | --- |
-| `src/Core` | 퍼지 매칭, frecency, 클립보드 기록 규칙, 폴더 탐색 상태, 단축키 판정(`HotkeyChords`), SQLite 저장소 | WPF와 user32를 참조하지 않는다 |
+| `src/Core` | 퍼지 매칭, frecency, 클립보드 기록 규칙, 폴더 탐색 상태, 단축키 판정(`HotkeyChords`), 창 안의 키 해석(`KeyMap`), SQLite 저장소 | WPF와 user32를 참조하지 않는다 |
 | `src/Win` | 키보드 훅, 클립보드 입출력, Everything IPC, 탐색기 추적, 붙여넣기, 셸 열기 | Core |
 | `src/App` | 창, 모드 3개, 트레이, 시작점 | Core, Win |
 | `tests/unit` | Core 자동 테스트를 돌리는 콘솔 exe | Core |
@@ -31,7 +31,7 @@ sealed class Clip { long Id; ClipKind Kind; string Text; DateTime LastUsedUtc; }
 sealed class ClipHistory { Clip Record(ClipContent c, DateTime now); IReadOnlyList<Clip> Items; ClipContent Load(long id); void Delete(long id); }
 
 sealed class FolderVisit { string Path; double Rank; DateTime LastVisitUtc; }
-sealed class FolderRanking { void Visit(string path, DateTime now); void Forget(string path); IReadOnlyList<RankedFolder> Search(string query, DateTime now); }
+sealed class FolderRanking { void Visit(string path, DateTime now); void Forget(string path); IReadOnlyList<RankedFolder> Search(string query, DateTime now, IEnumerable<string> others); }
 
 interface IMode {
     ModeId Id; string Title; string Hint;
@@ -56,10 +56,13 @@ interface IMode {
 - Tab은 다음 모드, Shift+Tab은 이전 모드다. 검색어는 유지한다.
 - 창이 비활성화되면(창 밖 클릭, 다른 창으로 전환) 닫는다. Esc도 닫는다.
 - ↑/↓와 Ctrl+K/Ctrl+J는 한 줄, PageUp/PageDown은 한 페이지 이동한다. Ctrl+H/Ctrl+L은 `Step`이다. ←/→는 검색어가 비어 있을 때 `Step`이고, 아니면 커서를 옮긴다. 마우스 휠은 한 칸에 한 줄씩 선택을 옮기고, 마우스를 움직이면 가리킨 행을 고른다. 하이라이트는 항상 하나다. 마우스 클릭은 Enter와 같다.
+- 키의 뜻은 `KeyMap`의 표가 정한다. `Search`에서는 글자 키가 검색어이고, `Command`(Ctrl+[)와 `Viewer`(크게 보는 중)에서는 명령이다. 창은 `Command` 값만 실행한다. 글자 키가 명령인 동안 검색창을 읽기 전용으로 하고 입력기를 꺼서 한글 상태에서도 글자 키가 그대로 온다. 포커스는 검색창에 둔다.
+- Space는 검색어가 비었거나 마지막으로 한 일이 키보드로 목록을 옮긴 것일 때만 미리보기다. 그 밖에는 fzf의 AND인 띄어쓰기다.
+- Esc는 명령 모드를 거치지 않고 바로 닫는다. Win+V처럼 한 번에 닫히는 쪽을 골랐다.
 - 결과에서 폴더로 들어가 모드가 바뀌면 떠난 검색어를 기억했다가 그 모드로 돌아올 때 되살린다.
 - `ImageViewer`는 작업 영역을 덮는 투명한 창에 이미지만 그린다. 창 크기를 바꾸지 않아 휠로 조절할 때 깜박이지 않고, 이미지 밖의 클릭은 뒤로 지나간다. 활성화되면 주인 창이 비활성화되어 함께 닫히므로 `WS_EX_NOACTIVATE`를 쓴다. 키는 주인 창이 처리한다. 경계는 그림자와 얇은 선 두 개로 보여주고, 느린 흐림 효과 대신 옅은 선을 겹쳐 그린다. 처음에는 작업 영역의 80%에 맞추되 200%를 넘지 않는다. 숨긴 창도 화면 크기의 버퍼(2880×1800이면 약 20MB)를 쥐므로 닫을 때마다 없앤다.
 - 검색창은 돋보기와 여백까지 클릭과 끌기를 받는다. 복사와 잘라내기는 WPF 대신 재시도가 있는 `ClipboardService`로 하고, 클립보드에 올린 뒤에만 글을 지운다.
-- `Row.LoadPreview`가 있는 행을 고르면 오른쪽에 미리보기를 보여준다. 지금은 클립보드만 쓴다. 이미지는 목록의 썸네일과 따로 최대 800px로 읽고, 고른 동안만 들고 있는다.
+- `Row.LoadPreview`가 있는 행을 고르면 오른쪽에 미리보기를 보여준다. 클립보드의 모든 항목과 이미지 파일(`PictureFiles`)이 쓴다. 빠르게 훑을 때 지나가는 이미지를 읽지 않도록 80ms 머문 행만 읽는다. 파일은 EXIF 방향대로 돌리고 DPI를 96으로 맞춘다. 이미지는 목록의 썸네일과 따로 최대 800px로 읽고, 고른 동안만 들고 있는다.
 - 검색은 UI 스레드 밖에서 돌고, 늦게 도착한 이전 검색 결과는 버린다. 이동과 실행 키는 누른 순서대로, 진행 중인 검색이 끝난 뒤 처리하므로 빨리 치고 Enter를 눌러도 이전 결과를 열지 않는다. 맞은 글자는 강조한다.
 
 ### 클립보드 (Win+V)
@@ -80,7 +83,9 @@ interface IMode {
 ### 폴더 (Win+Z)
 
 - 처음 화면은 frecency 순 목록이다. 점수는 zoxide와 같다: 방문마다 rank +1, 마지막 방문이 1시간 이내면 ×4, 1일 ×2, 1주 ×0.5, 그 이상 ×0.25. rank 합이 10,000을 넘으면 모두 0.9배로 줄이고 1 미만은 지운다.
-- 검색은 경로에 퍼지로 맞춘다. 마지막 폴더 이름에서 맞은 결과가 상위 경로에서만 맞은 결과보다 앞선다. 비슷하면 frecency가 가른다.
+- 검색은 경로에 퍼지로 맞춘다. 마지막 단어가 폴더 이름에 맞아야 이름에서 맞은 것으로 친다. 순서는 이름이 맞은 자주 가는 폴더, 이름이 맞은 그 밖의 폴더(200개까지), 상위 경로만 맞은 자주 가는 폴더다. 마지막 묶음은 `C:\Users\이름` 같은 공통 경로에 우연히 맞은 것이 많아 뒤로 보낸다.
+- 자주 가는 폴더의 점수는 퍼지 점수 + 16×log2(1+frecency)다. frecency가 두 배면 글자 하나가 더 맞은 것과 같다. 폴더 안을 검색할 때도 하위 폴더에 같은 점수를 더한다.
+- 그 밖의 폴더는 Everything에서 찾는다. Everything은 퍼지를 모르므로 `trv`를 `*t*r*v*`로 바꿔 넉넉히 받고 `FuzzyQuery`로 다시 거른다. 붙어서 맞는 것이 잘리지 않게 `*trv*`도 따로 묻고, 각각 3,000개까지 받는다. Everything은 같은 창에서 새 질의가 오면 앞의 질의를 버리므로 차례로 묻는다. 1초가 지나면 그때까지 찾은 것만 보여준다.
 - Enter는 폴더 안으로 들어가 하위 폴더와 파일을 보여주고 방문으로 기록한다. 파일에서 Enter는 연다. Ctrl+Enter는 탐색기에서 연다(파일은 선택 상태로). Ctrl+Y는 경로를 복사한다.
 - Ctrl+L은 들어가기, Ctrl+H와 빈 검색어의 Backspace는 상위 폴더로 가기다. 드라이브 루트에서 올라가면 frecency 목록으로 돌아간다.
 - 방문은 탐색기에서도 모은다. 1초마다 `Shell.Application`의 창 목록을 읽어 (창, 경로) 쌍이 새로 생기면 방문 1회다. 처음 실행 때는 Windows의 "자주 사용하는 폴더"로 채운다.
@@ -107,4 +112,4 @@ interface IMode {
 
 ## UI 자동화 이름
 
-창 제목 `Trove`. AutomationId: 검색창 `Query`, 목록 `Results`, 상태 줄 `Status`, 현재 경로 `Location`, 미리보기 `PreviewText`·`PreviewInfo`·`PreviewPicture`, 크게 보기 창 제목 `Trove 이미지`와 그 안의 `FullPicture`, 탭 `Tab.Clipboard`, `Tab.Files`, `Tab.Folders`(선택 여부는 SelectionItem 패턴). 목록 항목의 Name은 행 제목이다.
+창 제목 `Trove`. AutomationId: 검색창 `Query`, 목록 `Results`, 상태 줄 `Status`, 현재 경로 `Location`, 미리보기 `PreviewText`·`PreviewInfo`·`PreviewPicture`, 명령 모드 표시 `Badge`, 크게 보기 창 제목 `Trove 이미지`와 그 안의 `FullPicture`, 탭 `Tab.Clipboard`, `Tab.Files`, `Tab.Folders`(선택 여부는 SelectionItem 패턴). 목록 항목의 Name은 행 제목이다.

@@ -1,7 +1,8 @@
 ﻿# Trove 빌드. Windows에 들어 있는 csc.exe와 WPF만 쓴다.
 #   build.ps1         dist\Trove.exe
 #   build.ps1 -Test   빌드 후 단위 테스트까지
-param([switch]$Test)
+#   build.ps1 -Out obj\verify   Trove가 켜져 있어 dist에 쓸 수 없을 때
+param([switch]$Test, [string]$Out)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -55,7 +56,7 @@ function New-TroveIcon([string]$Path) {
 }
 
 $obj = Join-Path $root 'obj'
-$dist = Join-Path $root 'dist'
+$dist = if ($Out) { [IO.Path]::GetFullPath($Out) } else { Join-Path $root 'dist' }
 New-Item -ItemType Directory -Force $obj, $dist | Out-Null
 $base = 'mscorlib', 'System', 'System.Core' | ForEach-Object { '/reference:' + (Join-Path $framework "$_.dll") }
 
@@ -74,4 +75,4 @@ $app = Join-Path $root 'src\App'
 Invoke-Csc (@('/target:winexe', "/out:$(Join-Path $dist 'Trove.exe')", "/win32icon:$icon", "/win32manifest:$(Join-Path $app 'app.manifest')",
     "/resource:$icon,trove.ico", "/resource:$(Join-Path $app 'Popup.xaml'),Popup.xaml") + $base + $ui +
     (Get-Sources 'src\Core') + (Get-Sources 'src\Win') + (Get-Sources 'src\App'))
-Write-Host "dist\Trove.exe"
+Write-Host (Join-Path $dist 'Trove.exe')

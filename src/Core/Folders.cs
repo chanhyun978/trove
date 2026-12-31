@@ -55,6 +55,7 @@ namespace Trove
     {
         public string Path { get; private set; }
         public double Frecency { get; private set; }
+        public bool IsVisited { get { return Frecency > 0; } }
         public int[] Positions { get; private set; }
 
         public RankedFolder(string path, double frecency, int[] positions)
@@ -71,10 +72,14 @@ namespace Trove
         public const double MaxTotalRank = 10000;
         const double AgingFactor = 0.9;
 
-        // frecency가 두 배일 때 얻는 점수. 단어 경계 보너스(8)를 뒤집으려면 네 배 자주 가야 한다.
-        const double FrecencyWeight = 4;
+        // frecency가 두 배일 때 얻는 점수. 글자 하나가 맞는 점수(16)와 같아, 자주 가는 폴더가 조금 덜 정확히 맞아도 앞선다.
+        const double FrecencyWeight = 16;
+        // 가 본 적 없는 폴더는 얕은 것부터 보여준다.
+        const double DepthPenalty = 3;
+        public const int MaxUnvisited = 200;
 
-        enum Tier { ParentOnly, TouchesName, InsideName }
+        /// <summary>큰 것이 앞이다. 상위 경로에서만 맞은 방문 기록은 우연히 맞은 것이 많아 맨 뒤로 보낸다.</summary>
+        enum Tier { VisitedParent, UnvisitedName, VisitedName }
 
         readonly object gate = new object();
         readonly Database db;
@@ -133,23 +138,43 @@ namespace Trove
 
         public IReadOnlyList<RankedFolder> Search(string query, DateTime now)
         {
-            List<FolderVisit> all;
-            lock (gate) all = visits.Values.ToList();
+            return Search(query, now, new string[0]);
+        }
+
+        /// <param name="others">방문 기록이 없어도 함께 찾을 폴더. 기록에 있는 것은 무시한다.</param>
+        public IReadOnlyList<RankedFolder> Search(string query, DateTime now, IEnumerable<string> others)
+        {
+            Dictionary<string, FolderVisit> all;
+            lock (gate) all = new Dictionary<string, FolderVisit>(visits, visits.Comparer);
 
             var fuzzy = FuzzyQuery.Parse(query);
-            var hits = new List<Hit>();
-            foreach (var visit in all)
-            {
-                var hit = Match(fuzzy, visit, now);
-                if (hit != null) hits.Add(hit);
-            }
+            var last = fuzzy.LastTerm();
+            var hits = all.Values.Select(v => Match(fuzzy, last, v.Path, v, now)).Where(h => h != null).ToList();
+            hits.AddRange(others
+                .Select(FolderPath.Normalize)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(p => !all.ContainsKey(p))
+                .Select(p => Match(fuzzy, last, p, null, now))
+                .Where(h => h != null)
+                .OrderByDescending(h => h.Score)
+                .Take(MaxUnvisited));
             return hits
                 .OrderByDescending(h => h.Tier)
                 .ThenByDescending(h => h.Score)
                 .ThenByDescending(h => h.Visited)
+                .ThenBy(h => h.Folder.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(h => h.Folder)
                 .ToList();
         }
+
+        /// <summary>자주 가는 폴더가 검색에서 얻는 점수. 가 본 적 없으면 0.</summary>
+        public double Boost(string path, DateTime now)
+        {
+            FolderVisit visit;
+            lock (gate) return visits.TryGetValue(path, out visit) ? BoostOf(visit.Frecency(now)) : 0;
+        }
+
+        static double BoostOf(double frecency) { return FrecencyWeight * Math.Log(1 + frecency, 2); }
 
         sealed class Hit
         {
@@ -159,28 +184,31 @@ namespace Trove
             public DateTime Visited;
         }
 
-        static Hit Match(FuzzyQuery query, FolderVisit visit, DateTime now)
+        /// <param name="visit">가 본 적 없으면 null.</param>
+        static Hit Match(FuzzyQuery query, FuzzyQuery last, string path, FolderVisit visit, DateTime now)
         {
-            double frecency = visit.Frecency(now);
-            if (query.IsEmpty)
-                return new Hit { Folder = new RankedFolder(visit.Path, frecency, new int[0]), Score = frecency, Visited = visit.LastVisitUtc };
+            double frecency = visit == null ? 0 : visit.Frecency(now);
+            var visited = visit == null ? DateTime.MinValue : visit.LastVisitUtc;
+            if (query.IsEmpty) return visit == null ? null : new Hit { Folder = new RankedFolder(path, frecency, new int[0]), Score = frecency, Visited = visited };
 
-            int nameStart = FolderPath.NameStart(visit.Path);
-            var inPath = query.Match(visit.Path);
+            int nameStart = FolderPath.NameStart(path);
+            var inPath = query.Match(path);
             if (inPath == null) return null;
-            var inName = query.Match(visit.Path.Substring(nameStart));
+            string name = path.Substring(nameStart);
+            var inName = query.Match(name);
+            // "code\tro"처럼 경로 구분자가 든 단어는 이름까지 이어지면 이름에서 맞은 것으로 본다.
+            bool named = inName != null || last.Match(name) != null || (last.HasSeparator && inPath.Positions.Any(p => p >= nameStart));
+            if (visit == null && !named) return null;
 
             int[] positions = inName == null
                 ? inPath.Positions
                 : inName.Positions.Select(p => p + nameStart).ToArray();
             return new Hit
             {
-                Folder = new RankedFolder(visit.Path, frecency, positions),
-                Tier = inName != null ? Tier.InsideName
-                    : positions.Any(p => p >= nameStart) ? Tier.TouchesName
-                    : Tier.ParentOnly,
-                Score = (inName ?? inPath).Score + FrecencyWeight * Math.Log(1 + frecency, 2),
-                Visited = visit.LastVisitUtc,
+                Folder = new RankedFolder(path, frecency, positions),
+                Tier = visit == null ? Tier.UnvisitedName : named ? Tier.VisitedName : Tier.VisitedParent,
+                Score = (inName ?? inPath).Score + (visit == null ? -DepthPenalty * path.Count(c => c == '\\') : BoostOf(frecency)),
+                Visited = visited,
             };
         }
     }
@@ -271,7 +299,7 @@ namespace Trove
                 List<FolderEntry> entries;
                 try
                 {
-                    entries = here.Location == null ? Ranked(query, now) : Children(here.Location, query, ct);
+                    entries = here.Location == null ? Ranked(query, now) : Children(here.Location, query, now, ct);
                 }
                 catch (Exception e)
                 {
@@ -320,11 +348,11 @@ namespace Trove
                 .ToList();
         }
 
-        static List<FolderEntry> Children(string location, string query, CancellationToken ct)
+        List<FolderEntry> Children(string location, string query, DateTime now, CancellationToken ct)
         {
             const FileAttributes Internal = FileAttributes.Hidden | FileAttributes.System;
             var fuzzy = FuzzyQuery.Parse(query);
-            var hits = new List<Tuple<int, FolderEntry>>();
+            var hits = new List<Tuple<double, FolderEntry>>();
             foreach (var info in new DirectoryInfo(location).EnumerateFileSystemInfos())
             {
                 ct.ThrowIfCancellationRequested();
@@ -334,7 +362,8 @@ namespace Trove
                 string path = Path.Combine(location, info.Name);
                 int nameStart = path.Length - info.Name.Length;
                 bool isFolder = (info.Attributes & FileAttributes.Directory) != 0;
-                hits.Add(Tuple.Create(match.Score, new FolderEntry(path, isFolder,
+                double boost = isFolder && !fuzzy.IsEmpty ? ranking.Boost(path, now) : 0;
+                hits.Add(Tuple.Create(match.Score + boost, new FolderEntry(path, isFolder,
                     match.Positions.Select(p => p + nameStart).ToArray())));
             }
             return hits

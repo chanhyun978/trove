@@ -24,7 +24,7 @@ namespace Trove
 
         public ModeId Id { get { return ModeId.Files; } }
         public string Title { get { return "파일"; } }
-        public string Hint { get { return "Enter 들어가기·열기 · Ctrl+Enter 탐색기에서 열기 · Ctrl+Y 경로 복사"; } }
+        public string Hint { get { return "Enter 들어가기·열기 · Ctrl+Enter 탐색기 · Space 이미지 · Ctrl+Y 경로 복사 · Ctrl+[ 명령"; } }
 
         public void Opened() { }
 
@@ -70,7 +70,7 @@ namespace Trove
         {
             string date = file.ModifiedUtc.HasValue ? Format.Date(file.ModifiedUtc.Value, now) : null;
             string size = file.IsFolder || file.Size < 0 ? null : Format.Size(file.Size);
-            return new Row
+            var row = new Row
             {
                 Title = file.Name,
                 Detail = file.Folder.Text.Length == 0 ? null : file.Folder,
@@ -78,6 +78,8 @@ namespace Trove
                 Icon = ShellIcons.For(file.Path, file.IsFolder),
                 Item = file,
             };
+            if (!file.IsFolder) PictureFiles.AddPreview(row, file.Path, row.Meta.Replace("  ", " · "));
+            return row;
         }
 
         public async Task<Outcome> Activate(Row row, bool alternate)

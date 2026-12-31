@@ -80,7 +80,7 @@ namespace Trove
                 {
                     // ModeId 순서이고 HotkeyKeys와 짝이 맞는다.
                     clips = new ClipboardMode(history, clipboard);
-                    var folders = new FoldersMode(ranking, clips.CopyText);
+                    var folders = new FoldersMode(ranking, everything, clips.CopyText);
                     var modes = new IMode[] { clips, new FilesMode(everything, folders, clips.CopyText), folders };
                     var shortcuts = HotkeyKeys.Select(k => "Win+" + (char)k).ToArray();
                     var popup = new Popup(modes, shortcuts, clips.CopyText, log.Write);

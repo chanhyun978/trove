@@ -33,7 +33,7 @@ namespace Trove
 
         public ModeId Id { get { return ModeId.Clipboard; } }
         public string Title { get { return "클립보드"; } }
-        public string Hint { get { return "Enter 붙여넣기 · Ctrl+Y 복사만 · Ctrl+P 이미지 크게 · Shift+Delete 삭제"; } }
+        public string Hint { get { return "Enter 붙여넣기 · Ctrl+Y 복사만 · Space 이미지 · Shift+Delete 삭제 · Ctrl+[ 명령"; } }
 
         public void Opened() { }
 
@@ -81,6 +81,7 @@ namespace Trove
                 case ClipKind.Files:
                     int firstEnd = clip.Text.IndexOf('\n');
                     row = Row.ForPath(firstEnd < 0 ? text : text.Slice(0, firstEnd), false);
+                    if (firstEnd < 0) PictureFiles.AddPreview(row, clip.Text, null);
                     if (firstEnd >= 0)
                         row.Title = new MarkedText(row.Title.Text + " 외 " + clip.Text.Count(c => c == '\n') + "개", row.Title.Positions);
                     break;

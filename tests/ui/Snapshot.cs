@@ -120,7 +120,7 @@ namespace Trove
             {
                 new FakeMode { Id = ModeId.Clipboard, Title = "클립보드", Hint = new ClipboardMode(null, null).Hint },
                 new FakeMode { Id = ModeId.Files, Title = "파일", Hint = new FilesMode(null, null, null).Hint },
-                new FakeMode { Id = ModeId.Folders, Title = "폴더", Hint = new FoldersMode(null, null).Hint },
+                new FakeMode { Id = ModeId.Folders, Title = "폴더", Hint = new FoldersMode(null, null, null).Hint },
             };
             var popup = new Popup(modes, new[] { "Win+V", "Win+F", "Win+Z" }, null, e => Console.Error.WriteLine(e));
             var window = popup.Window;

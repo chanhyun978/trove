@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
@@ -54,7 +55,11 @@ namespace Trove
         readonly Window window;
         readonly TextBox query;
         readonly ListBox results;
-        readonly TextBlock placeholder, location, status, hints, empty, previewText, previewInfo;
+        const string CommandHint = "j/k 이동 · h/l 뒤로·앞으로 · gg/G 처음·끝 · y 복사 · dd 삭제 · / 검색";
+        // 목록을 빠르게 훑는 동안 지나가는 이미지까지 읽지 않는다.
+        static readonly TimeSpan PictureDelay = TimeSpan.FromMilliseconds(80);
+
+        readonly TextBlock placeholder, location, status, hints, empty, previewText, previewInfo, badge;
         readonly FrameworkElement preview;
         readonly ImageViewer viewer;
         readonly Image previewPicture;
@@ -75,6 +80,12 @@ namespace Trove
         Task lastCommand = Task.FromResult(0);
         bool settingQuery;
         bool enterHeld;
+        // 글자 키를 검색어 대신 명령으로 읽는다.
+        bool commanding;
+        // 마지막으로 한 일이 글자 입력이 아니라 키보드로 목록을 옮긴 것이다.
+        bool onList;
+        readonly KeyMap keyMap = new KeyMap();
+        readonly DispatcherTimer pictureTimer;
         int wheelRemainder;
         int dragAnchor;
         Point? mouseAt;
@@ -109,6 +120,11 @@ namespace Trove
             previewPicture = (Image)window.FindName("PreviewPicture");
             viewer = new ImageViewer(window, failed);
             viewer.Dismissed += viewer.Hide;
+            viewer.Unreadable += () => SetStatus("이미지를 열 수 없습니다.", true);
+            viewer.Toggled += UpdateTyping;
+            badge = (TextBlock)window.FindName("Badge");
+            pictureTimer = new DispatcherTimer { Interval = PictureDelay };
+            pictureTimer.Tick += (s, e) => { pictureTimer.Stop(); previewPicture.DataContext = SelectedRow; };
             previewPicture.MouseLeftButtonUp += (s, e) => ToggleViewer();
             results.SelectionChanged += (s, e) => ShowPreview(SelectedRow);
 
@@ -125,6 +141,7 @@ namespace Trove
             {
                 placeholder.Visibility = query.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
                 viewer.Hide();
+                onList = false;
                 if (!settingQuery && isOpen) searching = Refresh(null);
             };
             var field = (FrameworkElement)window.FindName("Field");
@@ -171,6 +188,7 @@ namespace Trove
             leftTab = null;
             SetQuery("");
             Select(tab);
+            SetCommanding(false);
 
             WindowPlacement.PlaceOnCursorMonitor(handle, width, height);
             window.Show();
@@ -209,7 +227,7 @@ namespace Trove
             }
             foreach (var t in tabs) t.IsSelected = t == tab;
             placeholder.Text = tab.Title + " 검색";
-            TextRuns.SetKeyHints(hints, tab.Mode.Hint);
+            if (!commanding) TextRuns.SetKeyHints(hints, tab.Mode.Hint);
             tab.Mode.Opened();
             searching = Refresh(null);
         }
@@ -267,7 +285,9 @@ namespace Trove
             preview.Visibility = content == null ? Visibility.Collapsed : Visibility.Visible;
             previewText.Text = content == null ? "" : content.Text;
             previewInfo.Text = content == null ? "" : content.Info;
-            previewPicture.DataContext = content == null ? null : row;
+            previewPicture.DataContext = null;
+            pictureTimer.Stop();
+            if (content != null && row.LoadLargePicture != null) pictureTimer.Start();
             // 크게 보는 중에 다른 이미지로 옮기면 그 이미지를 이어서 보여준다.
             if (!viewer.IsOpen) return;
             if (row != null && row.LoadFullPicture != null) viewer.Show(row);
@@ -278,7 +298,9 @@ namespace Trove
         void ToggleViewer()
         {
             if (viewer.IsOpen) viewer.Hide();
-            else if (SelectedRow != null && SelectedRow.LoadFullPicture != null) viewer.Show(SelectedRow);
+            else if (SelectedRow == null) return;
+            else if (SelectedRow.LoadFullPicture != null) viewer.Show(SelectedRow);
+            else SetStatus("미리 볼 이미지가 아닙니다.", true);
         }
 
         void SetStatus(string text, bool warning)
@@ -314,6 +336,7 @@ namespace Trove
         // TextBox는 글자 영역 안에서 누른 경우만 선택을 시작한다. 돋보기나 가장자리에서 끌기 시작해도 고를 수 있게 한다.
         void OnFieldPressed(object sender, MouseButtonEventArgs e)
         {
+            if (commanding) SetCommanding(false);
             const double Edge = 3;
             double x = e.GetPosition(query).X;
             if (x >= Edge && x <= query.ActualWidth - Edge) return;
@@ -348,10 +371,13 @@ namespace Trove
 
         void MovePage(int direction)
         {
-            var scroll = (ScrollViewer)results.Template.FindName("Scroll", results);
-            // 항목 단위 스크롤이라 ViewportHeight는 보이는 행 수다.
-            MoveTo(results.SelectedIndex + direction * Math.Max(1, (int)scroll.ViewportHeight - 1));
+            MoveTo(results.SelectedIndex + direction * Math.Max(1, VisibleRows - 1));
         }
+
+        // 항목 단위 스크롤이라 높이와 위치가 행 수다.
+        ScrollViewer Scroll { get { return (ScrollViewer)results.Template.FindName("Scroll", results); } }
+        int VisibleRows { get { return (int)Scroll.ViewportHeight; } }
+        int FirstVisibleRow { get { return (int)Math.Ceiling(Scroll.VerticalOffset); } }
 
         /// <summary>명령은 누른 순서대로, 앞선 입력의 검색 결과가 나온 뒤에 돈다. 빨리 치고 Enter를 눌러도 옛 결과를 열지 않는다.</summary>
         void Enqueue(Func<Task> command)
@@ -435,78 +461,127 @@ namespace Trove
                 // 한글 조합 중의 Enter 등은 IME가 조합을 끝낸 뒤 같은 키를 다시 보내기도 하고 안 보내기도 한다.
                 // 잠시 미뤄 두고, 다시 오면 그쪽만 처리한다.
                 var key = e.ImeProcessedKey;
-                if (key == Key.Back || CommandFor(key, modifiers) == null) return;
+                var deferred = key == Key.Back ? null : CommandFor(key, modifiers);
+                if (deferred == null) return;
                 imePending = key;
                 window.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
                 {
                     if (imePending != key) return;
                     imePending = Key.None;
-                    Handle(key, modifiers);
+                    Perform(deferred.Value, key == Key.Return);
                     enterHeld = Keyboard.IsKeyDown(Key.Return);
                 }));
                 return;
             }
             var real = e.Key == Key.System ? e.SystemKey : e.Key;
             if (real == imePending) imePending = Key.None;
-            e.Handled = Handle(real, modifiers);
+            var command = CommandFor(real, modifiers);
+            if (command == null) return;
+            e.Handled = true;
+            if (!e.IsRepeat || KeyMap.Repeats(command.Value)) Perform(command.Value, real == Key.Return);
         }
 
-        bool Handle(Key key, ModifierKeys modifiers)
+        void Perform(Command command, bool byEnter)
         {
-            var command = CommandFor(key, modifiers);
-            if (command == null) return false;
-            command();
-            return true;
+            if (KeyMap.IsOnList(command)) onList = true;
+            else if (command == Command.StartSearch) onList = false;
+            Execute(command, byEnter);
         }
 
-        Action CommandFor(Key key, ModifierKeys modifiers)
+        KeyMode KeysNow { get { return viewer.IsOpen ? KeyMode.Viewer : commanding ? KeyMode.Command : KeyMode.Search; } }
+
+        Command? CommandFor(Key key, ModifierKeys modifiers)
         {
-            bool plain = modifiers == ModifierKeys.None, ctrl = modifiers == ModifierKeys.Control, shift = modifiers == ModifierKeys.Shift;
-            bool noQuery = query.Text.Length == 0;
-            switch (key)
+            var held = Modifiers.None;
+            if ((modifiers & ModifierKeys.Control) != 0) held |= Modifiers.Ctrl;
+            if ((modifiers & ModifierKeys.Shift) != 0) held |= Modifiers.Shift;
+            if ((modifiers & ModifierKeys.Alt) != 0) held |= Modifiers.Alt;
+            if ((modifiers & ModifierKeys.Windows) != 0) held |= Modifiers.Win;
+            return keyMap.Resolve(KeysNow, query.Text.Length == 0, onList, KeyInterop.VirtualKeyFromKey(key), held);
+        }
+
+        void Execute(Command command, bool byEnter)
+        {
+            switch (command)
             {
-                case Key.Escape: return () => { if (viewer.IsOpen) viewer.Hide(); else Close(true); };
-                case Key.Tab:
-                    if (plain) return () => CycleMode(1);
-                    if (shift) return () => CycleMode(-1);
-                    return null;
-                case Key.Return:
-                    if (plain || ctrl) return () => OnEnter(ctrl);
-                    return null;
-                case Key.Up: return plain ? Moving(-1) : null;
-                case Key.Down: return plain ? Moving(1) : null;
-                case Key.K: return ctrl ? Moving(-1) : null;
-                case Key.J: return ctrl ? Moving(1) : null;
-                case Key.Y: return ctrl ? Copying() : null;
-                case Key.P: return ctrl ? Viewing() : null;
-                case Key.PageUp: return plain ? Paging(-1) : null;
-                case Key.PageDown: return plain ? Paging(1) : null;
-                case Key.H: return ctrl ? Stepping(-1) : null;
-                case Key.L: return ctrl ? Stepping(1) : null;
-                case Key.Left: return plain && noQuery ? Stepping(-1) : null;
-                case Key.Right: return plain && noQuery ? Stepping(1) : null;
-                case Key.Back:
-                    if (!plain || !noQuery) return null;
-                    return () => Enqueue(() => Interpret(current.Mode.Back()));
-                case Key.Delete:
-                    if (!shift) return null;
-                    return () => Enqueue(() => SelectedRow == null ? Task.FromResult(0) : Interpret(current.Mode.Remove(SelectedRow)));
-                default: return null;
+                case Command.Dismiss:
+                    if (viewer.IsOpen) viewer.Hide();
+                    else Close(true);
+                    break;
+                case Command.Quit: Close(true); break;
+                case Command.NextMode: CycleMode(1); break;
+                case Command.PreviousMode: CycleMode(-1); break;
+                case Command.Activate:
+                case Command.ActivateAlternate:
+                    // 누르고 있는 동안의 반복 입력이 방금 들어간 폴더의 첫 항목까지 열지 않게 한다.
+                    if (byEnter && enterHeld) return;
+                    enterHeld |= byEnter;
+                    Enqueue(() => Activate(command == Command.ActivateAlternate));
+                    break;
+                case Command.Copy: Enqueue(() => RunOnRow(row => current.Mode.Copy(row))); break;
+                case Command.Remove: Enqueue(() => SelectedRow == null ? Task.FromResult(0) : Interpret(current.Mode.Remove(SelectedRow))); break;
+                case Command.Look: Enqueue(() => ToggleViewer()); break;
+                case Command.Up: MoveBy(-1); break;
+                case Command.Down: MoveBy(1); break;
+                case Command.PageUp: Enqueue(() => MovePage(-1)); break;
+                case Command.PageDown: Enqueue(() => MovePage(1)); break;
+                case Command.HalfUp: Enqueue(() => MoveTo(results.SelectedIndex - Math.Max(1, VisibleRows / 2))); break;
+                case Command.HalfDown: Enqueue(() => MoveTo(results.SelectedIndex + Math.Max(1, VisibleRows / 2))); break;
+                case Command.First: Enqueue(() => MoveTo(0)); break;
+                case Command.Last: Enqueue(() => MoveTo(results.Items.Count - 1)); break;
+                case Command.ScreenTop: Enqueue(() => MoveTo(FirstVisibleRow)); break;
+                case Command.ScreenMiddle: Enqueue(() => MoveTo(FirstVisibleRow + (Math.Min(VisibleRows, results.Items.Count) - 1) / 2)); break;
+                case Command.ScreenBottom: Enqueue(() => MoveTo(FirstVisibleRow + VisibleRows - 1)); break;
+                case Command.StepBack: Enqueue(() => Interpret(current.Mode.Step(SelectedRow, -1))); break;
+                case Command.StepForward: Enqueue(() => Interpret(current.Mode.Step(SelectedRow, 1))); break;
+                case Command.Back: Enqueue(() => Interpret(current.Mode.Back())); break;
+                case Command.DeleteWord: EditingCommands.DeletePreviousWord.Execute(null, query); break;
+                case Command.StartCommands: SetCommanding(true); break;
+                case Command.StartSearch:
+                    viewer.Hide();
+                    SetCommanding(false);
+                    break;
+                case Command.ZoomIn: viewer.Zoom(1); break;
+                case Command.ZoomOut: viewer.Zoom(-1); break;
+                case Command.ZoomFit: viewer.ResetZoom(); break;
             }
         }
 
-        Action Moving(int by) { return () => Enqueue(() => MoveTo(results.SelectedIndex + by)); }
-        Action Copying() { return () => Enqueue(() => RunOnRow(row => current.Mode.Copy(row))); }
-        Action Viewing() { return () => Enqueue(() => ToggleViewer()); }
-        Action Paging(int direction) { return () => Enqueue(() => MovePage(direction)); }
-        Action Stepping(int direction) { return () => Enqueue(() => Interpret(current.Mode.Step(SelectedRow, direction))); }
-
-        void OnEnter(bool alternate)
+        void MoveBy(int by)
         {
-            // 누르고 있는 동안의 반복 입력이 방금 들어간 폴더의 첫 항목까지 열지 않게 한다.
-            if (enterHeld) return;
-            enterHeld = true;
-            Enqueue(() => Activate(alternate));
+            Enqueue(() =>
+            {
+                if (viewer.IsOpen) MoveToPicture(by);
+                else MoveTo(results.SelectedIndex + by);
+            });
+        }
+
+        /// <summary>크게 보는 중에는 이미지가 아닌 행을 건너뛴다. 더 없으면 그대로 있는다.</summary>
+        void MoveToPicture(int by)
+        {
+            for (int i = results.SelectedIndex + by; i >= 0 && i < results.Items.Count; i += by)
+            {
+                if (((Row)results.Items[i]).LoadFullPicture == null) continue;
+                MoveTo(i);
+                return;
+            }
+        }
+
+        void SetCommanding(bool value)
+        {
+            commanding = value;
+            keyMap.Reset();
+            badge.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            TextRuns.SetKeyHints(hints, value ? CommandHint : current.Mode.Hint);
+            UpdateTyping();
+        }
+
+        /// <summary>글자 키가 명령일 때는 검색창과 한글 입력기가 받지 않게 한다. 포커스는 그대로 둔다.</summary>
+        void UpdateTyping()
+        {
+            bool typing = KeysNow == KeyMode.Search;
+            query.IsReadOnly = !typing;
+            InputMethod.SetIsInputMethodEnabled(query, typing);
         }
 
         void CycleMode(int by)
@@ -531,7 +606,7 @@ namespace Trove
             int rows = wheelRemainder / Mouse.MouseWheelDeltaForOneLine;
             if (rows == 0) return;
             wheelRemainder -= rows * Mouse.MouseWheelDeltaForOneLine;
-            Moving(-rows)();
+            MoveBy(-rows);
         }
 
         /// <summary>마우스를 움직이면 그 행을 고른다. 하이라이트가 둘로 갈리지 않는다.</summary>

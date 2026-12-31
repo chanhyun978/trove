@@ -43,6 +43,10 @@ namespace Trove
 
         /// <summary>이미지를 클릭해 닫으려 한다.</summary>
         public event Action Dismissed;
+        /// <summary>열리거나 닫혔다.</summary>
+        public event Action Toggled;
+        /// <summary>이미지를 열 수 없어 닫았다.</summary>
+        public event Action Unreadable;
 
         public ImageViewer(Window owner, Action<Exception> failed)
         {
@@ -80,6 +84,7 @@ namespace Trove
                 if (loaded == null)
                 {
                     Hide();
+                    if (Unreadable != null) Unreadable();
                     return;
                 }
                 bitmap = loaded;
@@ -117,6 +122,7 @@ namespace Trove
             window.Show();
             // 숨은 창은 DPI가 바뀌었다는 알림을 보인 뒤에야 받기도 한다.
             WindowPlacement.CoverWorkAreaOf(ownerHandle, handle);
+            if (Toggled != null) Toggled();
         }
 
         public void Hide()
@@ -130,6 +136,7 @@ namespace Trove
             sharpen.Stop();
             closing.Content = null;
             closing.Close();
+            if (Toggled != null) Toggled();
         }
 
         void Clear()
@@ -164,12 +171,30 @@ namespace Trove
 
         public void Zoom(MouseWheelEventArgs e)
         {
+            Zoom(e.GetPosition(canvas), e.Delta / (double)Mouse.MouseWheelDeltaForOneLine);
+        }
+
+        /// <summary>화면 가운데를 기준으로 키우거나 줄인다.</summary>
+        public void Zoom(double steps)
+        {
+            Zoom(new Point(canvas.ActualWidth / 2, canvas.ActualHeight / 2), steps);
+        }
+
+        /// <summary>처음 크기와 자리로 되돌린다.</summary>
+        public void ResetZoom()
+        {
+            if (bitmap == null) return;
+            adjusted = false;
+            Fit();
+        }
+
+        void Zoom(Point at, double steps)
+        {
             if (bitmap == null) return;
             adjusted = true;
-            var at = e.GetPosition(canvas);
             double smallest = Math.Min(fitZoom, 1) / 2;
-            double next = Math.Max(smallest, Math.Min(MaxZoom, zoom * Math.Pow(ZoomStep, e.Delta / (double)Mouse.MouseWheelDeltaForOneLine)));
-            // 커서 아래의 점이 제자리에 있게 한다.
+            double next = Math.Max(smallest, Math.Min(MaxZoom, zoom * Math.Pow(ZoomStep, steps)));
+            // at에 있는 점이 제자리에 있게 한다.
             x = at.X - (at.X - x) * next / zoom;
             y = at.Y - (at.Y - y) * next / zoom;
             zoom = next;

@@ -64,6 +64,9 @@ static class E2E
             Run("모드 전환", Modes);
             Run("파일", Files);
             Run("폴더", Folders);
+            Run("폴더 전체 검색", FoldersAnywhere);
+            Run("명령 모드", VimKeys);
+            Run("파일 이미지", FilePictures);
             Run("마우스 휠", Wheel);
             Run("이미지와 비공개 복사", ImagesAndPrivate);
             Run("큰 이미지 미리보기", LargePicture);
@@ -288,6 +291,190 @@ static class E2E
         Press(Keys.Escape);
     }
 
+    static void FoldersAnywhere()
+    {
+        // 임시 폴더는 AppData 아래라 전체 검색에서 빠진다. 사용자 폴더에 잠깐 만든다.
+        string stem = "tvany" + Path.GetFileName(root).Substring(10);
+        string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "trove-e2e-home");
+        string dir = Path.Combine(home, stem + "-project"), often = Path.Combine(home, "x-" + stem + "-often");
+        Directory.CreateDirectory(dir);
+        Directory.CreateDirectory(often);
+        try
+        {
+            Thread.Sleep(3000);
+            FocusTarget();
+            Win(Keys.Z);
+            Until(IsOpen, 3000);
+            string scattered = stem.Substring(0, 3) + stem.Substring(5) + "prjct";
+            TypeText(scattered);
+            Check("가 본 적 없는 폴더도 퍼지로 찾는다", () => Top(1).SequenceEqual(new[] { stem + "-project" }), 6000);
+            Shot("folders-anywhere");
+            Press(Keys.Escape);
+            Until(() => !IsOpen(), 2000);
+
+            Win(Keys.Z);
+            Until(IsOpen, 3000);
+            TypeText(stem);
+            Check("더 정확한 것이 먼저다", () => Top(2).SequenceEqual(new[] { stem + "-project", "x-" + stem + "-often" }), 6000);
+            Press(Keys.Down);
+            Press(Keys.Enter);
+            Until(() => Location() == often, 3000);
+            Press(Keys.Escape);
+            Until(() => !IsOpen(), 2000);
+            Win(Keys.Z);
+            Until(IsOpen, 3000);
+            TypeText(stem);
+            Check("들어가 본 폴더가 앞선다", () => Top(2).SequenceEqual(new[] { "x-" + stem + "-often", stem + "-project" }), 6000);
+            Press(Keys.Escape);
+            Until(() => !IsOpen(), 2000);
+        }
+        finally { Directory.Delete(home, true); }
+    }
+
+    /// <summary>탐색기를 거치지 않고 폴더 모드에서 path를 연다.</summary>
+    static void Browse(string path)
+    {
+        FocusTarget();
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText(Path.GetFileName(path));
+        Until(() => Top(1).SequenceEqual(new[] { Path.GetFileName(path) }), 8000);
+        Press(Keys.Enter);
+        if (!Until(() => Mode() == "Folders" && Location() == path, 4000)) throw new Exception("폴더로 들어가지 못했다: " + path);
+    }
+
+    static void VimKeys()
+    {
+        string dir = Path.Combine(root, "tvvim" + Path.GetFileName(root).Substring(10));
+        Directory.CreateDirectory(Path.Combine(dir, "a-sub"));
+        for (int i = 0; i < 40; i++) File.WriteAllText(Path.Combine(dir, "v" + i.ToString("00") + ".txt"), "");
+        Thread.Sleep(3000);
+        Browse(dir);
+        Until(() => Selected() == "a-sub", 3000);
+        Ctrl(Keys.D);
+        Check("Ctrl+D가 반 페이지 내려간다", () => Selected() == "v03.txt" || Selected() == "v04.txt" || Selected() == "v05.txt");
+        Ctrl(Keys.U);
+        Check("Ctrl+U가 반 페이지 올라간다", () => Selected() == "a-sub");
+        TypeText("v3 zz");
+        Ctrl(Keys.W);
+        Check("Ctrl+W가 낱말을 지운다", () => QueryText() == "v3 ");
+        Ctrl(Keys.W);
+        Until(() => QueryText() == "", 1000);
+
+        // 한글 상태로 명령 모드에 들어가도 글자 키가 명령이어야 한다.
+        Press(Keys.HangulMode);
+        Ctrl(Keys.OemOpenBrackets);
+        Check("Ctrl+[가 명령 모드를 켠다", () => Shown("Badge"));
+        Press(Keys.J);
+        Press(Keys.J);
+        Check("한글 상태에서도 jj가 두 줄 내려간다", () => Selected() == "v01.txt" && QueryText() == "");
+        Shot("command-mode");
+        Press(Keys.K);
+        Check("k가 올라간다", () => Selected() == "v00.txt");
+        Shift(Keys.G);
+        Check("G가 맨 끝으로 간다", () => Selected() == "v39.txt");
+        Press(Keys.G);
+        Press(Keys.G);
+        Check("gg가 맨 처음으로 간다", () => Selected() == "a-sub");
+        Shift(Keys.L);
+        Check("L이 화면 맨 아래 행으로 간다", () => Selected() != "a-sub" && RowVisible(Selected()));
+        Shift(Keys.H);
+        Check("H가 화면 맨 위 행으로 간다", () => Selected() == "a-sub");
+        Press(Keys.L);
+        Check("l이 폴더로 들어간다", () => Location() == Path.Combine(dir, "a-sub"));
+        Press(Keys.H);
+        Check("h가 상위 폴더로 간다", () => Location() == dir);
+        Press(Keys.G);
+        Press(Keys.T);
+        Check("gt가 다음 기능으로 간다", () => Mode() == "Clipboard");
+        Press(Keys.G);
+        Shift(Keys.T);
+        Check("gT가 이전 기능으로 간다", () => Mode() == "Folders");
+        Press(Keys.OemQuestion);
+        Check("/가 검색으로 돌아온다", () => !Shown("Badge") && QueryText() == "");
+        foreach (Keys k in new[] { Keys.G, Keys.K, Keys.S }) Press(k);
+        Check("돌아오면 한글 입력도 이어진다", () => QueryText() == "한");
+        Press(Keys.HangulMode);
+        Ctrl(Keys.OemOpenBrackets);
+        Press(Keys.Q);
+        Check("q가 창을 닫는다", () => !IsOpen());
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText("jk");
+        Check("다시 열면 검색 상태다", () => QueryText() == "jk");
+        Press(Keys.Escape);
+    }
+
+    static void FilePictures()
+    {
+        string dir = Path.Combine(root, "tvpic" + Path.GetFileName(root).Substring(10));
+        Directory.CreateDirectory(dir);
+        SavePicture(Path.Combine(dir, "p1.png"), 1200, 600, System.Drawing.Imaging.ImageFormat.Png, 96, 1);
+        // 눕혀 저장하고 돌리라고 적은 휴대폰 사진. 인쇄용 DPI도 적혀 있다.
+        SavePicture(Path.Combine(dir, "p2.jpg"), 1200, 600, System.Drawing.Imaging.ImageFormat.Jpeg, 300, 6);
+        File.WriteAllText(Path.Combine(dir, "p3.png"), "not a picture");
+        File.WriteAllText(Path.Combine(dir, "p2a.txt"), "x");
+        Thread.Sleep(3000);
+
+        FocusTarget();
+        Win(Keys.F);
+        Until(IsOpen, 3000);
+        TypeText(Path.GetFileName(dir) + "\\ p1.png");
+        Check("파일 검색에서 이미지를 고르면 미리보기가 나온다", () => Top(1).SequenceEqual(new[] { "p1.png" }) && ById("PreviewPicture").Current.BoundingRectangle.Width > 200, 8000);
+        Shot("file-picture");
+        Press(Keys.Space);
+        Check("검색어를 치던 중의 Space는 띄어쓰기다", () => QueryText().EndsWith("p1.png ") && Viewer() == null);
+        Until(() => Top(1).Count == 1, 3000);
+        Press(Keys.Down);
+        Press(Keys.Space);
+        Check("목록을 옮긴 뒤 Space가 크게 띄운다", () => Near(Picture().Width / Picture().Height * 100, 200) && Picture().Width > 1000, 5000);
+        Shot("file-picture-large");
+        double width = Picture().Width;
+        Press(Keys.Oemplus);
+        Check("크게 보는 중 +가 키운다", () => Near(Picture().Width, width * 1.2));
+        Press(Keys.D0);
+        Check("0이 처음 크기로 되돌린다", () => Near(Picture().Width, width));
+        Press(Keys.Space);
+        Check("Space를 다시 누르면 목록으로 돌아온다", () => IsOpen() && Viewer() == null);
+        Press(Keys.Escape);
+
+        Browse(dir);
+        Until(() => Selected() == "p1.png", 3000);
+        Press(Keys.Space);
+        Until(() => Picture().Width > 1000, 4000);
+        Press(Keys.J);
+        Check("크게 보는 중 j가 다음 이미지로 가고, 세워서 보여준다", () => Selected() == "p2.jpg" && Near(Picture().Height / Picture().Width * 100, 200), 5000);
+        Press(Keys.J);
+        Check("깨진 이미지는 알리고 목록으로 돌아온다", () => Selected() == "p3.png" && Viewer() == null && StatusText().Contains("열 수 없습니다"), 5000);
+        Press(Keys.Up);
+        Until(() => Selected() == "p2a.txt", 2000);
+        Check("글 파일에는 미리보기가 없다", () => !Shown("PreviewPicture"));
+        Press(Keys.Up);
+        Check("300dpi 사진도 미리보기 칸을 채운다", () => Selected() == "p2.jpg" && ById("PreviewPicture").Current.BoundingRectangle.Height > 400, 4000);
+        Press(Keys.Escape);
+    }
+
+    static string StatusText() { return ById("Status").Current.Name; }
+
+    static void SavePicture(string path, int width, int height, System.Drawing.Imaging.ImageFormat format, float dpi, short orientation)
+    {
+        using (var image = new Bitmap(width, height))
+        {
+            image.SetResolution(dpi, dpi);
+            using (Graphics g = Graphics.FromImage(image)) { g.Clear(Color.SteelBlue); g.FillRectangle(Brushes.Gold, 0, 0, width / 4, height / 2); }
+            if (orientation != 1)
+            {
+                var tag = (System.Drawing.Imaging.PropertyItem)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(System.Drawing.Imaging.PropertyItem));
+                tag.Id = 0x112;
+                tag.Type = 3;
+                tag.Len = 2;
+                tag.Value = BitConverter.GetBytes(orientation);
+                image.SetPropertyItem(tag);
+            }
+            image.Save(path, format);
+        }
+    }
+
     static void Wheel()
     {
         string dir = Path.Combine(root, "wheel");
@@ -388,7 +575,15 @@ static class E2E
         Ctrl(Keys.P);
         Until(() => Picture().Width > 1000, 3000);
         Press(Keys.Down);
-        Check("글 항목으로 옮기면 크게 보기가 닫힌다", () => Viewer() == null && Selected() != "이미지 1600×900");
+        Check("크게 보는 중의 아래 키는 다음 이미지로 건너뛴다", () => Viewer() != null && Selected() == "이미지 64×48");
+        Press(Keys.Down);
+        Check("이미지가 더 없으면 그대로 있는다", () => Viewer() != null && Selected() == "이미지 64×48");
+        Press(Keys.Up);
+        Until(() => Selected() == "이미지 1600×900", 2000);
+        Press(Keys.Space);
+        Until(() => Viewer() == null, 2000);
+        Press(Keys.Down);
+        Until(() => Selected() != "이미지 1600×900", 2000);
         Ctrl(Keys.P);
         Check("글 항목에서는 Ctrl+P가 아무 일도 하지 않는다", () => IsOpen() && Viewer() == null);
         Press(Keys.Up);
@@ -636,6 +831,13 @@ static class E2E
         return e;
     }
 
+    /// <summary>접힌 요소는 자동화 트리에서 아예 빠진다.</summary>
+    static bool Shown(string id)
+    {
+        AutomationElement e = Window().FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+        return e != null && !e.Current.IsOffscreen;
+    }
+
     static AutomationElement Query() { return ById("Query"); }
     static string QueryText() { return ((ValuePattern)Query().GetCurrentPattern(ValuePattern.Pattern)).Current.Value; }
     static string Location() { return ById("Location").Current.Name; }
@@ -736,7 +938,7 @@ static class E2E
 
     static void Run(string name, Action scenario)
     {
-        if (only != null && name != only) return;
+        if (only != null && !only.Split(',').Contains(name)) return;
         Console.WriteLine("[" + name + "]");
         try { scenario(); }
         catch (HumanInputException) { throw; }

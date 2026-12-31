@@ -55,6 +55,37 @@ namespace Trove
         }
 
         public bool IsEmpty { get { return terms.Count == 0; } }
+        public bool HasSeparator { get { return terms.Exists(t => t.Text.IndexOf('\\') >= 0); } }
+
+        /// <summary>제외가 아닌 마지막 단어만 남긴 검색어. 없으면 빈 검색어.</summary>
+        public FuzzyQuery LastTerm()
+        {
+            var last = terms.FindLast(t => !t.Negated);
+            return new FuzzyQuery(last == null ? new List<Term>() : new List<Term> { last });
+        }
+
+        /// <summary>
+        /// 이 검색어에 맞을 수 있는 폴더를 빠짐없이 고르는 Everything 검색어. 넉넉히 고르므로 결과를 Match로 다시 걸러야 한다.
+        /// 마지막 단어는 폴더 이름에, 나머지는 경로 어디에든 있어야 한다.
+        /// </summary>
+        /// <param name="scattered">떨어진 글자도 찾는다. false면 붙어 있는 것만.</param>
+        /// <returns>너무 짧아 거의 모든 폴더가 맞으면 null.</returns>
+        public string ToFolderWildcards(bool scattered)
+        {
+            const int MinLength = 2;
+            var wanted = terms.FindAll(t => !t.Negated);
+            if (wanted.Count == 0 || wanted[wanted.Count - 1].Text.Length < MinLength) return null;
+            var parts = new List<string>();
+            for (int i = 0; i < wanted.Count; i++)
+            {
+                string text = wanted[i].Text;
+                if (text.IndexOf('"') >= 0) return null;
+                bool inName = i == wanted.Count - 1 && text.IndexOf('\\') < 0;
+                string pattern = scattered && wanted[i].Kind == TermKind.Fuzzy ? string.Join("*", text.ToCharArray()) : text;
+                parts.Add((inName ? "" : "path:") + "\"*" + pattern + "*\"");
+            }
+            return "folder: " + string.Join(" ", parts);
+        }
 
         public static FuzzyQuery Parse(string text)
         {
